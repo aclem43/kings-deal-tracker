@@ -30,25 +30,49 @@ PRODUCTS_FILE = DATA / "products.json"
 CHANGES_FILE = DATA / "changes.csv"
 CHANGE_FIELDS = ["date", "sku", "price", "stock"]  # stock: 1 in stock, 0 out of stock, gone = delisted
 
-QUERY = """
-query($page: Int!, $size: Int!) {
-  products(search: "", pageSize: $size, currentPage: $page, sort: {name: ASC}) {
-    total_count
-    page_info { total_pages }
-    items {
+ITEM_FIELDS = """
       __typename sku name url_key url_suffix stock_status
       small_image { url }
       categories { name level url_path }
       price_range { minimum_price { final_price { value } } }
       ... on BundleProduct { items { options { quantity product { sku } } } }
-    }
+"""
+QUERY = """
+query($page: Int!, $size: Int!) {
+  products(search: "", pageSize: $size, currentPage: $page, sort: {name: ASC}) {
+    total_count
+    page_info { total_pages }
+    items { %s }
   }
 }
-"""
+""" % ITEM_FIELDS
+# Looks up particular SKUs: used to re-check listings the paged pull didn't return.
+SKU_QUERY = """
+query($skus: [String], $size: Int!) {
+  products(filter: {sku: {in: $skus}}, pageSize: $size) {
+    items { %s }
+  }
+}
+""" % ITEM_FIELDS
+SKU_BATCH = 100
 
 
 def fetch_page(page):
-    body = json.dumps({"query": QUERY, "variables": {"page": page, "size": PAGE_SIZE}}).encode()
+    return graphql(QUERY, {"page": page, "size": PAGE_SIZE}, f"page {page}")
+
+
+def fetch_skus(skus):
+    """The listings among `skus` the store still has, looked up directly by SKU."""
+    items = []
+    for i in range(0, len(skus), SKU_BATCH):
+        time.sleep(PAUSE_SECONDS)
+        batch = skus[i:i + SKU_BATCH]
+        items.extend(graphql(SKU_QUERY, {"skus": batch, "size": len(batch)}, f"SKU re-check {i // SKU_BATCH + 1}")["items"])
+    return items
+
+
+def graphql(query, variables, what):
+    body = json.dumps({"query": query, "variables": variables}).encode()
     req = urllib.request.Request(
         ENDPOINT,
         data=body,
@@ -63,9 +87,9 @@ def fetch_page(page):
             return payload["data"]["products"]
         except (urllib.error.URLError, TimeoutError, RuntimeError, KeyError) as exc:
             wait = 10 * (attempt + 1)
-            print(f"page {page} attempt {attempt + 1} failed: {exc}; retrying in {wait}s", file=sys.stderr)
+            print(f"{what} attempt {attempt + 1} failed: {exc}; retrying in {wait}s", file=sys.stderr)
             time.sleep(wait)
-    raise SystemExit(f"giving up on page {page}")
+    raise SystemExit(f"giving up on {what}")
 
 
 def clean_image(url):
@@ -120,7 +144,11 @@ def scrape():
         time.sleep(PAUSE_SECONDS)
         items.extend(fetch_page(page)["items"])
         print(f"  page {page}/{total_pages}: {len(items)} items")
+    return parse(items), expected
 
+
+def parse(items):
+    """{sku: listing} for the items worth tracking."""
     current = {}
     for it in items:
         if not it or it.get("__typename") in SKIP_TYPES or not it.get("sku"):
@@ -141,7 +169,7 @@ def scrape():
             "price": round(float(price), 2),
             "stock": 1 if it.get("stock_status") == "IN_STOCK" else 0,
         }
-    return current, expected
+    return current
 
 
 def last_known_state():
@@ -168,6 +196,14 @@ def main():
         live_before = sum(1 for r in previous.values() if r["stock"] != "gone")
         if len(current) < 0.5 * live_before:
             raise SystemExit(f"catalogue shrank from {live_before} to {len(current)}; not saving")
+
+    # Paging by name can skip a listing when the catalogue shifts mid-pull. Before calling
+    # anything delisted, look the missing ones up by SKU; only those still missing are gone.
+    missing = sorted(s for s, r in previous.items() if r["stock"] != "gone" and s not in current)
+    if missing:
+        found = parse(fetch_skus(missing))
+        current.update(found)
+        print(f"{len(missing)} listings missing from the pull; {len(found)} found by SKU")
 
     rows = []
     for sku, p in current.items():
