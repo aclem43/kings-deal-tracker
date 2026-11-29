@@ -13,8 +13,8 @@ interface BaseRaw {
   p: number;        // current price (effective price for products)
   st: number;       // in stock (0/1)
   sv: number;       // saving as a fraction
-  lo: number;
-  hi: number;
+  lo: number;        // lowest price while in stock
+  hi: number;        // highest price while in stock
   ty: number | null; // usual (typical) price
   pv: number | null; // previous price
   pd: string | null; // date of last change
@@ -40,7 +40,8 @@ export interface ProductRaw extends BaseRaw {
 }
 
 export interface BundleRaw extends BaseRaw {
-  ps: number;  // parts bought separately
+  ps: number;  // parts bought separately; 0 when some part can't be bought alone today
+  pm?: number; // how many parts can't be bought on their own today (older data.json files don't have it)
   k: string[]; // part skus
   kq?: number[]; // how many of each part (older data.json files don't have it)
   x: string[]; // part names
@@ -96,7 +97,8 @@ export function enrich<T extends BaseRaw>(p: T): T & Derived {
     recentDrop: dropped && !!p.pd && daysAgo(p.pd) <= RECENT_DAYS,
     dropPct: dropped ? (p.pv! - p.p) / p.pv! : 0,
     belowTypical: p.ty ? (p.ty - p.p) / p.ty : null,
-    atLow: p.hi > p.lo && p.p <= p.lo,
+    // An out-of-stock price can't be bought, so it is never "at the low".
+    atLow: !!p.st && p.hi > p.lo && p.p <= p.lo,
     hay: (p.n + " " + p.s + " " + p.c.join(" ")).toLowerCase(),
   });
 }
@@ -122,7 +124,8 @@ export function historyBadges(p: Item): BadgeInfo[] {
 
 export function productBadges(p: Product): BadgeInfo[] {
   const out = historyBadges(p);
-  if (p.via) {
+  // Out of stock alone, there is no alone price to beat; the card's "how" line says so.
+  if (p.via && p.sst) {
     out.unshift(p.sv >= 0.01
       ? { text: `${pct(p.sv)} less than alone`, tone: "good", hint: `Compared with the store's own price for it alone today, ${money(p.sp)}` }
       : { text: "Extras free", tone: "good", hint: "Same price as buying it alone, with extra items included" });
@@ -136,6 +139,12 @@ export function bundleBadges(p: Bundle): BadgeInfo[] {
     const hint = `Compared with buying each part on its own today, ${money(p.ps)}`;
     if (p.sv < -0.005) out.unshift({ text: `${money(p.p - p.ps)} more than parts`, tone: "bad", hint });
     else if (p.sv > 0.005) out.unshift({ text: `${pct(p.sv)} off the parts`, tone: "good", hint });
+  } else if (p.pm) {
+    out.push({
+      text: p.pm === p.k.length ? "Parts not sold alone" : `${p.pm} part${p.pm === 1 ? "" : "s"} not sold alone`,
+      tone: "warn",
+      hint: "Not every part is in stock on its own today, so there is no parts price to compare with",
+    });
   }
   return out;
 }

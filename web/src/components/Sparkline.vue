@@ -16,12 +16,16 @@ const MIN_SPAN_DAYS = 7;
 // No area fill: with a short history a single drop would shade the whole strip into a block.
 const chart = computed(() => {
   const h = props.item.h;
-  if (h.length < 2 || props.item.hi === props.item.lo) return null;
+  if (h.length < 2) return null;
   const pts = h.map(([d, v]) => [new Date(d).getTime(), v] as const);
   const end = Math.max(today.getTime(), pts[pts.length - 1][0]);
   if (end - pts[0][0] < MIN_SPAN_DAYS * DAY) return null;
   const start = pts[0][0];
-  const lo = props.item.lo, hi = props.item.hi;
+  // Scale to the line itself: lo/hi count only in-stock days, and the line also shows
+  // out-of-stock prices.
+  const vals = [...pts.map((pt) => pt[1]), props.item.p];
+  const lo = Math.min(...vals), hi = Math.max(...vals);
+  if (hi === lo) return null;
   const x = (t: number) => ((t - start) / (end - start)) * W;
   const y = (v: number) => PAD + (1 - (v - lo) / (hi - lo)) * (H - 2 * PAD);
   let d = `M${x(pts[0][0]).toFixed(1)},${y(pts[0][1]).toFixed(1)}`;

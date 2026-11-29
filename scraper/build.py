@@ -67,22 +67,30 @@ class History:
 
 
 def daily_prices(points, start, end):
-    """Expand (date, price, stock) change points into one price per day in [start, end], skipping delisted days."""
+    """Expand (date, price, stock, ...) change points into one price per day in [start, end],
+    counting only days it could be bought (in stock)."""
     out, i, price, stock = [], 0, None, None
     day = min(start, points[0][0])
     while day <= end:
         while i < len(points) and points[i][0] <= day:
-            _, price, stock = points[i]
+            price, stock = points[i][1], points[i][2]
             i += 1
-        if day >= start and price is not None and stock != "gone":
+        if day >= start and price is not None and stock == "1":
             out.append(price)
         day += dt.timedelta(days=1)
     return out
 
 
-def price_stats(points, today):
-    """Low/high/usual/previous price for a (date, price, stock) series ending today."""
-    listed = [(d, p) for d, p, s in points if s != "gone"]
+def price_stats(points, today, cuts=None):
+    """Low/high/usual/previous price for a (date, price, stock, ...) series ending today.
+
+    Low, high and the usual price only count days it was in stock: a price nobody could
+    pay isn't a low. The history line (`h`) still shows every listed day.
+    `cuts`, when given, is the set of days the price really was cut. A lower price that
+    came another way (a cheaper bundle back in stock, a new bundle) then isn't a "drop".
+    """
+    listed = [(d, p) for d, p, s, *_ in points if s != "gone"]
+    buyable = [p for _, p, s, *_ in points if s == "1"] or [p for _, p in listed]
     price = points[-1][1]
     days_tracked = (today - points[0][0]).days + 1
     typical = None
@@ -96,9 +104,11 @@ def price_stats(points, today):
         if p != price:
             break
         since = d
+    if cuts is not None and prev is not None and price < prev and since not in cuts:
+        prev = None
     return {
-        "lo": min(p for _, p in listed),
-        "hi": max(p for _, p in listed),
+        "lo": min(buyable),
+        "hi": max(buyable),
         "ty": typical,
         "pv": prev,
         "pd": since.isoformat() if prev is not None else None,
@@ -131,7 +141,8 @@ def cheapest(hist, sku, bundles_with, day):
 
 
 def effective_series(hist, sku, bundles_with):
-    """Change points of the effective price. Falls back to the standalone price when nothing is in stock."""
+    """Change points (date, price, stock, winning listing) of the effective price. Falls back to
+    the standalone price when nothing is in stock; the winner is then None."""
     days = sorted({d for s in [sku, *bundles_with.get(sku, [])] for d in hist.dates.get(s, [])})
     out = []
     for day in days:
@@ -139,10 +150,31 @@ def effective_series(hist, sku, bundles_with):
         if own is None:
             continue
         best = cheapest(hist, sku, bundles_with, day)
-        point = (day, best[0], "1") if best else (day, own[1], "0" if own[2] != "gone" else "gone")
-        if not out or out[-1][1:] != point[1:]:
+        if best:
+            point = (day, best[0], "1", best[1] or sku)
+        else:
+            point = (day, own[1], "0" if own[2] != "gone" else "gone", None)
+        if not out or out[-1][1:3] != point[1:3]:
             out.append(point)
     return out
+
+
+def price_cuts(hist, series):
+    """The days the effective price fell because a listing was really cut in price:
+    [(day, old price, new price)].
+
+    The effective price also falls when a cheaper bundle comes back into stock, or a new
+    bundle is listed. Those aren't price cuts, so they don't count: the listing that wins
+    after the fall must have been on sale, in stock, the day before at a higher price.
+    """
+    cuts = []
+    for (d0, p0, s0, _), (d1, p1, s1, win) in zip(series, series[1:]):
+        if s1 != "1" or s0 == "gone" or p1 >= p0:
+            continue
+        before = hist.at(win, d1 - dt.timedelta(days=1))
+        if before and before[2] == "1" and before[1] > p1:
+            cuts.append((d1, p0, p1))
+    return cuts
 
 
 def build(meta, hist, today):
@@ -157,7 +189,7 @@ def build(meta, hist, today):
         return {"s": sku, "n": m["name"], "u": m["url"], "i": m.get("image", ""),
                 "d": m.get("depts", []), "c": m.get("subs", []), "f": m.get("first_seen")}
 
-    products = []
+    products, drops = [], []
     for sku, m in meta.items():
         if m.get("parts") or not hist.live(sku):
             continue
@@ -184,27 +216,37 @@ def build(meta, hist, today):
             "sp": own_price,
             "sst": int(own_stock),
             "via": via,
-            "sv": round((own_price - price) / own_price, 4) if via and own_price else 0,
+            # Only a saving on a price you could actually pay alone today.
+            "sv": round((own_price - price) / own_price, 4) if via and own_price and own_stock == "1" else 0,
             "nb": len(options),
             "b": options[:TOP_BUNDLES],
         })
-        rec.update(price_stats(series, today))
+        cuts = price_cuts(hist, series)
+        rec.update(price_stats(series, today, {d for d, _, _ in cuts}))
         rec["o"] = own_series(hist.points[sku])
         products.append(rec)
+        drops.extend((d, p0, p1, rec) for d, p0, p1 in cuts)
 
     bundle_recs = []
     for sku, m in bundles.items():
         _, price, stock = hist.current(sku)
-        parts_sum = 0.0
+        # Buying the parts separately is only a real alternative if every part is in stock
+        # on its own today. Otherwise there is no parts price to compare with.
+        parts_sum, missing = 0.0, 0
         for part, qty in m["parts"]:
             cur = hist.current(part)
-            if cur:
+            if cur and cur[2] == "1":
                 parts_sum += qty * cur[1]
+            else:
+                missing += 1
+        if missing:
+            parts_sum = 0.0
         rec = base_fields(sku)
         rec.update({
             "p": price,
             "st": int(stock),
             "ps": round(parts_sum, 2),
+            "pm": missing,  # parts that can't be bought on their own today
             "sv": round((parts_sum - price) / parts_sum, 4) if parts_sum else 0,
             "k": [s for s, _ in m["parts"]],
             "kq": [q for _, q in m["parts"]],  # how many of each part, in step with "k"
@@ -213,17 +255,13 @@ def build(meta, hist, today):
         rec.update(price_stats(hist.points[sku], today))
         rec["o"] = own_series(hist.points[sku])
         bundle_recs.append(rec)
-    return products, bundle_recs
+    return products, bundle_recs, drops
 
 
-def price_drops(products, today):
+def price_drops(cuts, today):
+    """Recent real price cuts for the feed, newest and biggest first."""
     cutoff = today - dt.timedelta(days=FEED_DAYS)
-    drops = []
-    for p in products:
-        h = p["h"]
-        for (d0, p0), (d1, p1) in zip(h, h[1:]):
-            if p1 < p0 and dt.date.fromisoformat(d1) >= cutoff:
-                drops.append((d1, (p0 - p1) / p0, p, p0, p1))
+    drops = [(d.isoformat(), (p0 - p1) / p0, prod, p0, p1) for d, p0, p1, prod in cuts if d >= cutoff]
     drops.sort(key=lambda x: (x[0], x[1]), reverse=True)
     return drops[:FEED_LIMIT]
 
@@ -262,8 +300,8 @@ def main():
     today = now.date()
     meta = json.loads((DATA / "products.json").read_text())
     hist = History(DATA / "changes.csv")
-    products, bundles = build(meta, hist, today)
-    drops = price_drops(products, today)
+    products, bundles, cuts = build(meta, hist, today)
+    drops = price_drops(cuts, today)
     tracked_since = min((pts[0][0] for pts in hist.points.values()), default=today)
 
     if not (WEB / "index.html").exists():
