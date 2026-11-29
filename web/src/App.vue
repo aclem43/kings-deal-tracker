@@ -12,6 +12,7 @@ import ProductSearch from "@/components/ProductSearch.vue";
 import ProductCard from "@/components/ProductCard.vue";
 import BundleCard from "@/components/BundleCard.vue";
 import ShoppingList from "@/components/ShoppingList.vue";
+import PriceHistory from "@/components/PriceHistory.vue";
 import { daysAgo, isProduct, shortName, type Bundle, type Item, type Payload, type Product, type View, loadData } from "@/lib/data";
 import { SORTS, useFilters, type Flag } from "@/composables/useFilters";
 import { queryWords } from "@/lib/search";
@@ -36,7 +37,8 @@ const error = ref("");
 const loading = ref(true);
 
 const bySku = computed(() => new Map(products.value.map((p) => [p.s, p])));
-const known = computed(() => new Set([...products.value, ...bundles.value].map((p) => p.s)));
+const allBySku = computed(() => new Map<string, Item>([...products.value, ...bundles.value].map((p) => [p.s, p])));
+const known = computed(() => new Set(allBySku.value.keys()));
 const watchCount = computed(() => [...watchList.set.value].filter((s) => known.value.has(s)).length);
 
 const list = computed<Item[]>(() => (state.view === "products" ? products.value : bundles.value));
@@ -357,11 +359,11 @@ function skipToResults() {
         <div class="min-w-0">
           <!-- a shared link to one product -->
           <section v-if="focusItem" class="pb-4">
-            <a href="#" class="inline-flex min-h-9 items-center gap-1.5 text-sm font-semibold text-page-ink hover:underline" @click.prevent="state.q = ''">
+            <a href="#" class="inline-flex min-h-9 items-center gap-1.5 text-sm font-semibold text-page-ink hover:underline" @click.prevent="state.q = ''; state.vs = ''">
               <ArrowLeft class="size-4" /> All {{ state.view }}
             </a>
             <h1 class="mt-1 font-heading text-3xl leading-none font-extrabold text-balance uppercase sm:text-4xl">{{ shortName(focusItem.n) }}</h1>
-            <p class="mt-1.5 text-[0.9375rem] text-page-muted">Shared link · today's cheapest way to buy it</p>
+            <p class="mt-1.5 text-[0.9375rem] text-page-muted">Today's cheapest way to buy it, and how its price has moved</p>
           </section>
           <section v-else class="pb-4">
             <h1 class="font-heading text-3xl leading-none font-extrabold text-balance uppercase sm:text-4xl">{{ intro.title }}</h1>
@@ -407,12 +409,13 @@ function skipToResults() {
             </li>
           </ul>
 
-          <ul v-else-if="focusItem" id="results" tabindex="-1" class="grid max-w-md pt-2 outline-none">
-            <li class="flex">
+          <div v-else-if="focusItem" id="results" tabindex="-1" class="grid items-start gap-4 pt-2 outline-none lg:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]">
+            <div class="flex max-w-md">
               <ProductCard v-if="isProduct(focusItem)" :item="focusItem" expanded class="w-full" />
               <BundleCard v-else :item="focusItem" full class="w-full" />
-            </li>
-          </ul>
+            </div>
+            <PriceHistory :key="focusItem.s" :item="focusItem" :by-sku="bySku" :all="allBySku" :tracked-since="meta?.trackedSince ?? focusItem.f ?? ''" />
+          </div>
 
           <ul v-else id="results" tabindex="-1" class="grid grid-cols-[repeat(auto-fill,minmax(15.5rem,1fr))] gap-4 pt-4 outline-none">
             <li v-for="p in visible" :key="p.s" class="flex">

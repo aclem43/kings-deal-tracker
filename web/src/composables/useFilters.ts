@@ -16,7 +16,8 @@ export const SORTS: { value: SortKey; label: string }[] = [
   { value: "name", label: "Name" },
 ];
 
-const TEXT = ["q", "dept", "sub", "sort"] as const;
+// `vs` is the items compared with a focused one (#q=SKU&vs=SKU2,SKU3).
+const TEXT = ["q", "dept", "sub", "sort", "vs"] as const;
 const FLAGS = ["instock", "viabundle", "antideal", "atl", "dropped", "watchonly"] as const;
 export type Flag = (typeof FLAGS)[number];
 
@@ -27,6 +28,7 @@ export interface FilterState {
   dept: string;
   sub: string;
   sort: SortKey;
+  vs: string;
   instock: boolean;
   viabundle: boolean;
   antideal: boolean;
@@ -36,7 +38,7 @@ export interface FilterState {
 }
 
 const DEFAULTS: FilterState = {
-  view: "products", has: "", q: "", dept: "", sub: "", sort: "deal",
+  view: "products", has: "", q: "", dept: "", sub: "", sort: "deal", vs: "",
   instock: true, viabundle: false, antideal: false, atl: false, dropped: false, watchonly: false,
 };
 

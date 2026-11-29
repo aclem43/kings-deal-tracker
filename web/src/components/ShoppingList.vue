@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from "vue";
-import { Check, Gift, ImageOff, Link2, Minus, Plus, ShoppingCart, Trash2, TriangleAlert, Undo2, X } from "@lucide/vue";
+import { Check, Gift, ImageOff, Link2, Minus, Plus, ShoppingCart, Trash2, TriangleAlert, Undo2 } from "@lucide/vue";
 import { Button } from "@/components/ui/button";
 import { historyBadges, money, pct, shortDate, shortName, statsLine, thumbUrl, type Bundle, type Product } from "@/lib/data";
 import { rankMatches } from "@/lib/search";
@@ -66,19 +66,21 @@ const history = computed(() => {
     series: { h: full.map((x) => [x.d, x.total] as [string, number]), lo: lo?.total ?? 0, hi: hi?.total ?? 0, p: p.total },
   };
 });
-// How a past day's total was made up, in a few words: alone, or which bundle(s).
-function howText(buys: Buy[]): string {
+// How a past day's total was made up: one short line per purchase, so rows scan down
+// instead of running into a paragraph. Single items bought alone share one line.
+function howLines(buys: Buy[]): { text: string; bundle: boolean }[] {
   const bundles = buys.filter((b) => b.listing.bundle);
-  if (!bundles.length) return needs.value.size === 1 && buys[0]?.count === 1 ? "On its own" : "Each on its own";
-  // One item on the list: name what the bundle adds, which is what tells bundles apart.
+  const own = buys.filter((b) => !b.listing.bundle);
+  if (!bundles.length) return [{ text: needs.value.size === 1 ? "On its own" : "Each on its own", bundle: false }];
+  // One item on the list: name what the bundle adds, which is what tells its bundles apart.
   if (needs.value.size === 1 && buys.length === 1) {
     const b = buys[0];
     const extras = b.extras.map(([s, n]) => name(s) + (n > 1 ? ` ×${n}` : "")).join(", ");
-    return (b.count > 1 ? `${b.count} × bundle` : "Bundle") + (extras ? ` with ${extras}` : "");
+    return [{ text: (b.count > 1 ? `${b.count} × bundle` : "Bundle") + (extras ? ` with ${extras}` : ""), bundle: true }];
   }
-  const parts = bundles.map((b) => (b.count > 1 ? `${b.count} × ` : "") + shortName(b.listing.n));
-  const own = buys.length - bundles.length;
-  return `Bundle${bundles.length > 1 ? "s" : ""}: ${parts.join("; ")}` + (own ? ` · ${own} on ${own === 1 ? "its" : "their"} own` : "");
+  const out = bundles.map((b) => ({ text: (b.count > 1 ? `${b.count} × ` : "") + shortName(b.listing.n), bundle: true }));
+  if (own.length) out.push({ text: `On ${own.length === 1 ? "its" : "their"} own: ${own.map((b) => name(b.listing.s)).join(", ")}`, bundle: false });
+  return out;
 }
 const isBundled = (buys: Buy[]) => buys.some((b) => b.listing.bundle);
 
@@ -219,9 +221,9 @@ const qtyBtn = "flex size-9 items-center justify-center hover:bg-muted disabled:
       </span>
     </a>
 
-    <div class="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+    <div class="grid grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
       <!-- the list -->
-      <section class="label-stock" aria-labelledby="list-h">
+      <section class="label-stock lg:col-start-1 lg:row-start-1" aria-labelledby="list-h">
         <div class="flex items-center justify-between gap-2 border-b-2 border-border px-4 py-2.5">
           <h2 id="list-h" class="font-heading text-xl font-bold uppercase">Your list</h2>
           <Button v-if="rows.length" variant="ghost" size="lg" class="rounded-none" @click="copyLink">
@@ -261,16 +263,13 @@ const qtyBtn = "flex size-9 items-center justify-center hover:bg-muted disabled:
                 <p v-if="h.stats" class="mt-0.5 text-xs text-muted-foreground" title="The cheapest way to get it, alone or in a bundle">{{ h.stats }}</p>
               </template>
             </div>
-            <div class="flex items-center justify-end gap-2 max-sm:col-start-2 max-sm:justify-between">
+            <div class="flex items-center justify-end max-sm:col-start-2 max-sm:justify-start">
             <div class="flex shrink-0 items-center border-2 border-border">
               <button v-if="r.qty > 1" type="button" :class="qtyBtn" aria-label="One fewer" @click="list.setQty(r.sku, r.qty - 1)"><Minus /></button>
               <button v-else type="button" :class="qtyBtn" :aria-label="`Remove ${shortName(r.p.n)}`" title="Remove" @click="removeRow(r.sku)"><Trash2 /></button>
               <span class="w-7 text-center text-sm font-semibold" aria-live="polite">{{ r.qty }}</span>
               <button type="button" :class="qtyBtn" aria-label="One more" :disabled="r.qty >= MAX_QTY" @click="list.setQty(r.sku, r.qty + 1)"><Plus /></button>
             </div>
-            <button type="button" :class="[qtyBtn, 'text-muted-foreground hover:text-foreground']" :aria-label="`Remove ${shortName(r.p.n)}`" @click="removeRow(r.sku)">
-              <X />
-            </button>
             </div>
           </li>
         </ul>
@@ -300,7 +299,7 @@ const qtyBtn = "flex size-9 items-center justify-center hover:bg-muted disabled:
       </section>
 
       <!-- the plan -->
-      <section v-if="plan" id="plan" ref="planEl" class="label-stock scroll-mt-4 lg:sticky lg:top-4" aria-labelledby="plan-h">
+      <section v-if="plan" id="plan" ref="planEl" class="label-stock scroll-mt-4 lg:sticky lg:top-4 lg:col-start-2 lg:row-span-2 lg:row-start-1" aria-labelledby="plan-h">
         <div class="border-b-2 border-border">
           <h2 id="plan-h" class="px-4 pt-2.5 font-heading text-xl font-bold uppercase">Cheapest way to buy it</h2>
           <div class="mt-2 grid grid-cols-[auto_1fr] items-stretch border-t-2 border-border max-sm:grid-cols-1">
@@ -359,56 +358,6 @@ const qtyBtn = "flex size-9 items-center justify-center hover:bg-muted disabled:
           </li>
         </ul>
 
-        <!-- the list's price history: this plan re-run on each past day's prices -->
-        <div v-if="history" class="border-t-2 border-border px-4 py-3" aria-labelledby="hist-h">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <h3 id="hist-h" class="label-caps text-muted-foreground">This list over time</h3>
-            <ToneBadge v-if="history.atLow" :badge="{ text: 'Lowest yet', tone: 'good', hint: `The lowest this list has cost since ${shortDate(history.since)}` }" />
-          </div>
-          <p v-if="!history.todayComplete" class="mt-1.5 text-sm text-muted-foreground">
-            Something on the list is out of stock today, so today's total can't be compared with other days.
-          </p>
-          <p v-else-if="!history.moved" class="mt-1.5 text-sm">
-            {{ money(plan.total) }} every day since {{ shortDate(history.since) }}. Changes will show here.
-          </p>
-          <template v-else>
-            <Sparkline :item="history.series" label="This list's total over time" class="mt-2 mb-1" />
-            <p class="mt-1.5 text-sm">
-              Low <span class="font-semibold">{{ money(history.lo!.total) }}</span> on {{ shortDate(history.lo!.d) }}
-              <span class="text-muted-foreground">({{ isBundled(history.lo!.buys) ? "in a bundle" : "on its own" }})</span>
-              · High <span class="font-semibold">{{ money(history.hi!.total) }}</span> on {{ shortDate(history.hi!.d) }}
-              <span class="text-muted-foreground">({{ isBundled(history.hi!.buys) ? "in a bundle" : "on its own" }})</span>
-            </p>
-          </template>
-          <p v-if="history.aloneLo" class="mt-1 text-sm text-muted-foreground" title="What the list cost with no bundles, buying each item on its own">
-            {{ needs.size === 1 ? "On its own" : "Each on its own" }}:
-            <template v-if="history.aloneHi!.separate! > history.aloneLo.separate!">
-              low <span class="font-semibold text-foreground">{{ money(history.aloneLo.separate!) }}</span> on {{ shortDate(history.aloneLo.d) }}
-              · high <span class="font-semibold text-foreground">{{ money(history.aloneHi!.separate!) }}</span> on {{ shortDate(history.aloneHi!.d) }}
-            </template>
-            <template v-else><span class="font-semibold text-foreground">{{ money(history.aloneLo.separate!) }}</span> every day</template>
-          </p>
-          <ol v-if="history.changes.length > 1" class="mt-2 text-sm">
-            <li v-for="c in history.changes" :key="c.d" class="flex items-baseline justify-between gap-3 border-t border-rule py-1.5">
-              <span class="flex min-w-0 flex-col gap-0.5">
-                <span class="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <span class="text-muted-foreground">{{ c.d === history.since ? `${shortDate(c.d)}, first seen` : shortDate(c.d) }}</span>
-                  <ToneBadge v-if="history.moved && c.complete && c.total === history.lo!.total" :badge="{ text: 'Cheapest', tone: 'good', hint: `The lowest this list has cost since ${shortDate(history.since)}` }" />
-                </span>
-                <span class="text-xs text-muted-foreground">
-                  <Gift v-if="isBundled(c.buys)" class="mr-1 inline size-3 align-[-1px] text-good" />{{ howText(c.buys) }}<template v-if="isBundled(c.buys) && c.separate != null && c.separate - c.total >= 0.005"> · {{ money(c.separate) }} on {{ needs.size === 1 ? "its" : "their" }} own</template>
-                </span>
-              </span>
-              <span class="text-right whitespace-nowrap">
-                <template v-if="!c.complete"><span class="text-xs text-muted-foreground">Not all in stock · </span></template>
-                <span v-if="c.delta" class="mr-2 text-xs font-semibold" :class="c.delta < 0 ? 'text-good' : 'text-bad'">{{ c.delta < 0 ? "−" : "+" }}{{ money(Math.abs(c.delta)) }}</span>
-                <span :class="c.complete ? 'font-semibold' : 'text-muted-foreground'">{{ money(c.total) }}</span>
-              </span>
-            </li>
-          </ol>
-          <p v-if="history.more" class="mt-1 text-xs text-muted-foreground">Latest five changes shown.</p>
-        </div>
-
         <div class="flex flex-wrap items-center justify-between gap-2 border-t-2 border-border px-4 py-3">
           <span class="text-sm">Send this plan to someone, or keep it for later.</span>
           <Button variant="outline" size="lg" class="rounded-none border-2 border-border pointer-coarse:h-11" @click="copyLink">
@@ -422,11 +371,78 @@ const qtyBtn = "flex size-9 items-center justify-center hover:bg-muted disabled:
       </section>
 
       <!-- desktop, empty list: show where the answer will land -->
-      <section v-else class="flex flex-col gap-2 border-2 border-dashed border-page-ink/50 p-6 max-lg:hidden" aria-label="Plan">
+      <section v-else class="flex flex-col gap-2 border-2 border-dashed border-page-ink/50 p-6 max-lg:hidden lg:col-start-2 lg:row-start-1" aria-label="Plan">
         <h2 class="font-heading text-xl font-bold text-page-ink uppercase">Cheapest way to buy it</h2>
         <p class="max-w-md text-[0.9375rem] text-pretty text-page-muted">
           Your plan appears here: one total, every listing to buy, and anything a bundle adds for free. It checks every bundle and single item, so the total is the lowest in-stock price today.
         </p>
+      </section>
+
+      <section v-if="plan && history" class="label-stock lg:col-start-1 lg:row-start-2" aria-labelledby="hist-h">
+        <!-- the list's price history: the plan re-run on each past day's prices.
+             Desktop: under the list, so the two columns balance; phone: after the plan. -->
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b-2 border-border px-4 py-2.5">
+          <h2 id="hist-h" class="font-heading text-xl font-bold uppercase">This list over time</h2>
+          <ToneBadge v-if="history.atLow" :badge="{ text: 'Lowest yet', tone: 'good', hint: `The lowest this list has cost since ${shortDate(history.since)}` }" />
+        </div>
+        <div class="px-4 py-3">
+          <p v-if="!history.todayComplete" class="mt-1.5 text-sm text-muted-foreground">
+            Something on the list is out of stock today, so today's total can't be compared with other days.
+          </p>
+          <p v-else-if="!history.moved" class="mt-1.5 text-sm">
+            {{ money(plan.total) }} every day since {{ shortDate(history.since) }}. Changes will show here.
+          </p>
+          <template v-else>
+            <Sparkline :item="history.series" label="This list's total over time" class="mt-2 mb-1" />
+          </template>
+          <!-- low and high as a readout: the plan, and the same list with no bundles -->
+          <table v-if="(history.todayComplete && history.moved) || history.aloneLo" class="mt-2 w-full text-sm">
+            <thead>
+              <tr class="label-caps text-muted-foreground">
+                <th class="py-1 text-left font-bold"><span class="sr-only">Way to buy</span></th>
+                <th class="py-1 pl-3 text-right font-bold">Low</th>
+                <th class="py-1 pl-3 text-right font-bold">High</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-if="history.todayComplete && history.moved" class="border-t border-rule">
+                <th scope="row" class="py-1.5 text-left font-semibold">Cheapest way</th>
+                <td class="py-1.5 pl-3 text-right"><span class="font-semibold">{{ money(history.lo!.total) }}</span><span class="block text-xs text-muted-foreground">{{ shortDate(history.lo!.d) }}</span></td>
+                <td class="py-1.5 pl-3 text-right"><span class="font-semibold">{{ money(history.hi!.total) }}</span><span class="block text-xs text-muted-foreground">{{ shortDate(history.hi!.d) }}</span></td>
+              </tr>
+              <tr v-if="history.aloneLo" class="border-t border-rule" title="What the list cost with no bundles, buying each item on its own">
+                <th scope="row" class="py-1.5 text-left font-normal text-muted-foreground">{{ needs.size === 1 ? "On its own" : "Each on its own" }}</th>
+                <template v-if="history.aloneHi!.separate! > history.aloneLo.separate!">
+                  <td class="py-1.5 pl-3 text-right"><span class="font-semibold">{{ money(history.aloneLo.separate!) }}</span><span class="block text-xs text-muted-foreground">{{ shortDate(history.aloneLo.d) }}</span></td>
+                  <td class="py-1.5 pl-3 text-right"><span class="font-semibold">{{ money(history.aloneHi!.separate!) }}</span><span class="block text-xs text-muted-foreground">{{ shortDate(history.aloneHi!.d) }}</span></td>
+                </template>
+                <td v-else colspan="2" class="py-1.5 pl-3 text-right"><span class="font-semibold">{{ money(history.aloneLo.separate!) }}</span><span class="block text-xs text-muted-foreground">every day</span></td>
+              </tr>
+            </tbody>
+          </table>
+          <ol v-if="history.changes.length > 1" class="mt-2 text-sm">
+            <li v-for="c in history.changes" :key="c.d" class="flex items-baseline justify-between gap-3 border-t border-rule py-1.5">
+              <span class="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span class="text-muted-foreground">{{ c.d === history.since ? `${shortDate(c.d)}, first seen` : shortDate(c.d) }}</span>
+                  <ToneBadge v-if="history.moved && c.complete && c.total === history.lo!.total" :badge="{ text: 'Cheapest', tone: 'good', hint: `The lowest this list has cost since ${shortDate(history.since)}` }" />
+                </span>
+                <span v-for="h in howLines(c.buys)" :key="h.text" class="flex min-w-0 items-start gap-1 text-xs text-muted-foreground" :title="h.text">
+                  <Gift v-if="h.bundle" class="mt-px size-3 shrink-0 text-good" aria-label="Bundle" />
+                  <span class="line-clamp-2">{{ h.text }}</span>
+                </span>
+              </span>
+              <span class="text-right whitespace-nowrap">
+                <template v-if="!c.complete"><span class="text-xs text-muted-foreground">Not all in stock · </span></template>
+                <span v-if="c.delta" class="mr-2 text-xs font-semibold" :class="c.delta < 0 ? 'text-good' : 'text-bad'">{{ c.delta < 0 ? "−" : "+" }}{{ money(Math.abs(c.delta)) }}</span>
+                <span :class="c.complete ? 'font-semibold' : 'text-muted-foreground'">{{ money(c.total) }}</span>
+                <span v-if="isBundled(c.buys) && c.separate != null && c.separate - c.total >= 0.005" class="block text-xs text-muted-foreground" :title="`Buying ${needs.size === 1 ? 'it' : 'each'} on its own that day`">{{ money(c.separate) }} alone</span>
+              </span>
+            </li>
+          </ol>
+          <p v-if="history.more" class="mt-1 text-xs text-muted-foreground">Latest five changes shown.</p>
+        </div>
+
       </section>
     </div>
   </div>

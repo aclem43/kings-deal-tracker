@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import { Star, ImageOff, ShoppingCart, Check } from "@lucide/vue";
+import { Star, ImageOff, ShoppingCart, Check, ChartLine } from "@lucide/vue";
 import Sparkline from "./Sparkline.vue";
 import ToneBadge from "./ToneBadge.vue";
-import { hasHistory, imageUrl, money, statsLine, USUAL_HINT, type BadgeInfo, type Item } from "@/lib/data";
+import { hasHistory, imageUrl, isProduct, money, statsLine, USUAL_HINT, type BadgeInfo, type Item } from "@/lib/data";
 import { useWatchList } from "@/composables/useWatchList";
 import { useShoppingList } from "@/composables/useShoppingList";
 
@@ -39,6 +39,8 @@ const cartLabel = computed(() => (inList.value ? "Remove from shopping list" : "
 const stats = computed(() => statsLine(props.item));
 const btn = "flex size-9 items-center justify-center border-2 border-border bg-card text-card-foreground transition-colors hover:bg-muted pointer-coarse:size-11 [&_svg]:size-4";
 const side = computed(() => !props.full);
+// The item's own page: its price history in detail, and comparisons against other items.
+const historyHref = computed(() => `#${isProduct(props.item) ? "" : "view=bundles&"}q=${encodeURIComponent(props.item.s)}`);
 </script>
 
 <template>
@@ -103,9 +105,14 @@ const side = computed(() => !props.full);
         <ToneBadge v-for="b in badges" :key="b.text" :badge="b" />
       </div>
       <slot />
-      <div v-if="hasHistory(item)" class="mt-auto flex flex-col gap-1.5 border-t border-rule pt-2.5">
-        <Sparkline :item="item" :class="side && 'max-sm:hidden'" />
-        <p class="text-xs text-muted-foreground" :title="item.ty ? USUAL_HINT : undefined">{{ stats }}</p>
+      <div v-if="hasHistory(item) || !full" class="mt-auto flex flex-col gap-1.5 border-t border-rule pt-2.5">
+        <template v-if="hasHistory(item)">
+          <Sparkline :item="item" :class="side && 'max-sm:hidden'" />
+          <p class="text-xs text-muted-foreground" :title="item.ty ? USUAL_HINT : undefined">{{ stats }}</p>
+        </template>
+        <a v-if="!full" :href="historyHref" class="inline-flex min-h-7 items-center gap-1 self-start text-xs font-semibold text-muted-foreground hover:text-foreground hover:underline pointer-coarse:min-h-11">
+          <ChartLine class="size-3.5" /> Price history and compare
+        </a>
       </div>
     </div>
   </article>
