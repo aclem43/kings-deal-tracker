@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from "vue";
+import { computed, onBeforeUnmount, ref, watchEffect } from "vue";
 import { Check, Gift, ImageOff, Link2, Minus, Plus, ShoppingCart, Trash2, TriangleAlert, Undo2 } from "@lucide/vue";
 import { Button } from "@/components/ui/button";
-import { historyBadges, money, pct, shortDate, shortName, statsLine, thumbUrl, type Bundle, type Product } from "@/lib/data";
+import { historyBadges, loadHistory, money, pct, shortDate, shortName, statsLine, thumbUrl, type Bundle, type Product } from "@/lib/data";
 import { rankMatches } from "@/lib/search";
 import SearchAutocomplete, { type SuggestionGroup } from "./SearchAutocomplete.vue";
 import { optimise, type Buy } from "@/lib/optimise";
@@ -36,6 +36,9 @@ const rowHistory = (p: Product) => ({
 });
 
 /* ---------- what this list would have cost on past days ---------- */
+
+// Needs the whole history (history.json); fetched once there is something on the list.
+watchEffect(() => { if (rows.value.length) loadHistory(); });
 
 const history = computed(() => {
   const p = plan.value;

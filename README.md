@@ -9,8 +9,8 @@ uses only Python's standard library, and the frontend is a small Vue app built w
 
 | Piece | What it does |
 | --- | --- |
-| `scraper/scrape.py` | Pages through the store's public GraphQL API (`sc-prod.4wdsc.com/graphql`, 200 products per request, 2 s apart). Appends a row to `data/changes.csv` only when a product's price or stock changes, and keeps product names, links and categories in `data/products.json`. If a pull looks partial, it stops without saving. |
-| `scraper/build.py` | Replays the change log into per-product stats (current, low, high, 90-day median "usual" price, recent drop) and writes `_site/data.json` and `_site/feed.xml` (RSS of drops in the last 14 days). Copies in the built frontend from `web/dist/`. |
+| `scraper/scrape.py` | Pages through the store's public GraphQL API (`sc-prod.4wdsc.com/graphql`, 200 products per request, 2 s apart). Appends a row to `data/changes.csv` only when a product's price or stock changes, and keeps product names, links and categories in `data/products.json`. Listings missing from the pull are looked up by SKU before being recorded as delisted, and if a pull looks partial, it stops without saving. |
+| `scraper/build.py` | Replays the change log into per-product stats (current, low, high, 90-day median "usual" price, recent drop) and writes `_site/data.json` (today's state and the last 90 days of history, all the cards need), `_site/history.json` (the whole history, fetched only by the price history page and the shopping list) and `_site/feed.xml` (RSS of real price cuts in the last 14 days). Copies in the built frontend from `web/dist/`. |
 | `web/` | The frontend: Vue 3 + Vite + Tailwind CSS + [shadcn-vue](https://www.shadcn-vue.com/) components (in `web/src/components/ui/`; add more with `npx shadcn-vue add <name>`). Search, department and category filters, deal sorting, sparklines, watch list. Filters are kept in the URL, so they can be shared. |
 | `.github/workflows/update.yml` | Daily at about 5:20am AEST: scrape, commit data, build the frontend and site, deploy to Pages. Changes to `web/` redeploy without scraping. |
 

@@ -1,7 +1,11 @@
-import { DAY, isProduct, shortName, today, type Item, type Product } from "./data";
+import { DAY, historyReady, isProduct, shortName, today, type Item, type Product } from "./data";
 
 // Price history as step series: each point holds until the next one. A null value is a
 // gap (not on sale that way that day), so the line breaks rather than inventing a price.
+//
+// The whole history (`hf`, `o`) comes from history.json, loaded on demand (loadHistory).
+// Until then only the recent `h` from data.json is known. The series below read
+// `historyReady`, so anything computed from them re-runs when the rest arrives.
 
 export interface Point { d: string; v: number | null }
 export interface Series {
@@ -37,19 +41,21 @@ const mainLabel = (p: Item) => (isProduct(p) ? "Cheapest way" : "Bundle price");
 
 // The headline series: the effective price for a product, the listing price for a bundle.
 export function mainSeries(p: Item, slot = 1, label = mainLabel(p)): Series {
-  return { key: p.s, label, slot, main: true, points: squash(p.h.map(([d, v]) => ({ d, v }))) };
+  const h = (historyReady.value && p.hf) || p.h;
+  return { key: p.s, label, slot, main: true, points: squash(h.map(([d, v]) => ({ d, v }))) };
 }
 
 // What it costs bought on its own, with gaps while it is out of stock on its own.
 function aloneSeries(p: Product): Series | null {
-  if (!p.o) return null;
+  if (!historyReady.value || !p.o) return null;
   return { key: p.s + ":alone", label: "On its own", slot: 2, points: squash(p.o.map(([d, v, st]) => ({ d, v: st ? v : null }))) };
 }
 
-// Every part bought on its own, summed the way the build works out "parts alone" (each part's
-// own price, in stock or not). Only drawn when every part's history is known.
+// Every part bought on its own, summed the way the build works out "parts alone": only on
+// days every part was in stock on its own (a gap otherwise). Only drawn when every part's
+// history is known.
 function partsSeries(b: Item, bySku: Map<string, Product>): Series | null {
-  if (isProduct(b) || !b.k.length) return null;
+  if (!historyReady.value || isProduct(b) || !b.k.length) return null;
   const parts = b.k.map((s, i) => ({ p: bySku.get(s), q: b.kq?.[i] ?? 1 }));
   if (parts.some((x) => !x.p?.o)) return null;
   const days = [...new Set(parts.flatMap((x) => x.p!.o!.map((pt) => pt[0])))].sort();
@@ -59,9 +65,11 @@ function partsSeries(b: Item, bySku: Map<string, Product>): Series | null {
     for (const { p, q } of parts) {
       const pt = p!.o!.filter((o) => o[0] <= d).pop();
       if (!pt) { sum = NaN; break; }
+      if (!pt[2]) { sum = -1; break; } // a part out of stock alone: no parts price that day
       sum += q * pt[1];
     }
-    if (!Number.isNaN(sum)) points.push({ d, v: Math.round(sum * 100) / 100 });
+    if (sum < 0) points.push({ d, v: null });
+    else if (!Number.isNaN(sum)) points.push({ d, v: Math.round(sum * 100) / 100 });
   }
   return points.length ? { key: b.s + ":parts", label: "Parts alone", slot: 2, points: squash(points) } : null;
 }

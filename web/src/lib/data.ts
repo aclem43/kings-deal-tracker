@@ -1,4 +1,5 @@
 // Shapes of _site/data.json as written by scraper/build.py (short keys keep the file small).
+import { ref } from "vue";
 
 export type View = "products" | "bundles" | "list";
 
@@ -18,8 +19,10 @@ interface BaseRaw {
   ty: number | null; // usual (typical) price
   pv: number | null; // previous price
   pd: string | null; // date of last change
-  h: [string, number][]; // history
-  o?: [string, number, number][]; // own price change points: date, price, in stock 0/1 (older data.json files don't have it)
+  h: [string, number][]; // recent history (the last 90 days), enough for the card sparkline
+  // Loaded on demand from history.json (loadHistory), not part of data.json:
+  hf?: [string, number][]; // the whole history
+  o?: [string, number, number][]; // own price change points: date, price, in stock 0/1
 }
 
 export interface BundleOption {
@@ -44,7 +47,7 @@ export interface BundleRaw extends BaseRaw {
   pm?: number; // how many parts can't be bought on their own today (older data.json files don't have it)
   k: string[]; // part skus
   kq?: number[]; // how many of each part (older data.json files don't have it)
-  x: string[]; // part names
+  x: string[]; // part names ("Kings Lantern ×4"), in step with "k"; built in loadData from k and kq
 }
 
 interface Derived {
@@ -65,11 +68,22 @@ export interface Payload {
   minDaysForTypical: number;
   products: ProductRaw[];
   bundles: BundleRaw[];
+  partNames?: Record<string, string>; // short names of bundle parts that aren't live products
+}
+
+// history.json: the whole history, fetched only by the views that need it.
+interface HistoryPayload {
+  h: Record<string, [string, number][]>;         // products: the whole effective-price history
+  o: Record<string, [string, number, number][]>; // every listing: own price and stock change points
 }
 
 export const RECENT_DAYS = 14;
 export const DAY = 86400000;
-export const today = new Date(new Date().toISOString().slice(0, 10));
+// Today's date in Brisbane time (AEST, no daylight saving), as UTC midnight. The data is
+// dated in AEST, and dates parse as UTC midnight, so day counts line up. Using the UTC
+// date instead put Australian mornings a day behind until 10am.
+export const AEST_OFFSET = 10 * 3600 * 1000;
+export const today = new Date(new Date(Date.now() + AEST_OFFSET).toISOString().slice(0, 10));
 
 export const money = (v: number) =>
   "$" + v.toLocaleString("en-AU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -166,13 +180,49 @@ export function imageUrl(p: Item): string {
 
 export const thumbUrl = (src: string) => (src ? `${src}?width=96&height=96&fit=bounds&quality=70` : "");
 
+// Every listing loaded, so history.json can be attached to them when it arrives.
+let loaded: Item[] = [];
+
 export async function loadData() {
   const res = await fetch("data.json", { cache: "no-cache" });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const payload = (await res.json()) as Payload;
-  return {
-    meta: payload,
-    products: payload.products.map(enrich) as Product[],
-    bundles: payload.bundles.map(enrich) as Bundle[],
-  };
+  const products = payload.products.map(enrich) as Product[];
+  const bundles = payload.bundles.map(enrich) as Bundle[];
+  const names = new Map(products.map((p) => [p.s, shortName(p.n)]));
+  for (const b of bundles) {
+    if (b.x) continue; // older data.json files carry the names
+    b.x = b.k.map((s, i) => {
+      const q = b.kq?.[i] ?? 1;
+      return (names.get(s) ?? payload.partNames?.[s] ?? s) + (q > 1 ? ` ×${q}` : "");
+    });
+  }
+  loaded = [...products, ...bundles];
+  if (loaded.some((p) => p.o)) historyReady.value = true; // an older data.json with history built in
+  return { meta: payload, products, bundles };
+}
+
+// True once the whole history is attached (`hf`, `o`). Code that reads those fields reads
+// this too, so it re-runs when the history arrives.
+export const historyReady = ref(false);
+let historyLoad: Promise<void> | null = null;
+
+export function loadHistory(): Promise<void> {
+  if (historyReady.value) return Promise.resolve();
+  historyLoad ??= (async () => {
+    const res = await fetch("history.json", { cache: "no-cache" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const hist = (await res.json()) as HistoryPayload;
+    for (const p of loaded) {
+      const o = hist.o[p.s];
+      if (o) p.o = o;
+      // A bundle's history is its own listed price, so it comes from its change points.
+      p.hf = hist.h[p.s] ?? o?.map(([d, v]) => [d, v] as [string, number]) ?? p.h;
+    }
+    historyReady.value = true;
+  })().catch((e) => {
+    historyLoad = null; // let a later view try again
+    console.warn("history.json:", e);
+  });
+  return historyLoad;
 }

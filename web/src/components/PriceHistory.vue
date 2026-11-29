@@ -5,7 +5,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import HistoryChart from "./HistoryChart.vue";
 import SearchAutocomplete, { type Suggestion } from "./SearchAutocomplete.vue";
 import { useFilters } from "@/composables/useFilters";
-import { isProduct, money, pct, shortDate, shortName, thumbUrl, type Item, type Product } from "@/lib/data";
+import { isProduct, loadHistory, money, pct, shortDate, shortName, thumbUrl, type Item, type Product } from "@/lib/data";
 import { rankMatches } from "@/lib/search";
 import { changeRows, compareSeries, deltas, detailSeries, mainSeries, TODAY, valueAt } from "@/lib/history";
 
@@ -19,6 +19,9 @@ const props = defineProps<{
 }>();
 
 const MAX_COMPARE = 3;
+
+// The page opens on the recent history in data.json; the rest fills in when it arrives.
+loadHistory();
 
 const { state } = useFilters();
 const others = computed(() => state.vs.split(",").filter((s) => s && s !== props.item.s)

@@ -9,8 +9,11 @@ effective price, because that is what you would actually pay.
 Outputs:
   _site/index.html, assets/              (the built frontend, copied from web/dist/;
                                          run `npm run build` in web/ first)
-  _site/data.json                        (products + bundles, with each listing's own
-                                         price/stock change points for list history)
+  _site/data.json                        (products + bundles: today's state and the last
+                                         90 days of history, all the cards need)
+  _site/history.json                     (the whole history: each product's effective price,
+                                         every listing's own price/stock change points;
+                                         fetched only by the history page and shopping list)
   _site/feed.xml                         (RSS of recent effective-price drops)
 """
 import csv
@@ -34,6 +37,7 @@ MIN_DAYS_FOR_TYPICAL = 14  # don't claim a "usual price" from a few days of data
 TOP_BUNDLES = 3             # cheapest bundles listed on each product card
 FEED_DAYS = 14
 FEED_LIMIT = 200
+RECENT_DAYS = 90           # history kept in data.json for the card sparklines
 SITE_URL = "https://aclem43.github.io/kings-deal-tracker/"  # used for links in the RSS feed
 AEST = dt.timezone(dt.timedelta(hours=10))
 
@@ -114,6 +118,15 @@ def price_stats(points, today, cuts=None):
         "pd": since.isoformat() if prev is not None else None,
         "h": [[d.isoformat(), p] for d, p in listed],
     }
+
+
+def recent(h, start):
+    """[[iso date, price], ...] cut to `start` onward, opening with the price in effect then."""
+    start_iso = start.isoformat()
+    i = next((i for i, (d, _) in enumerate(h) if d >= start_iso), len(h))
+    if i == 0:
+        return h
+    return [[start_iso, h[i - 1][1]]] + h[i:] if i == len(h) or h[i][0] > start_iso else h[i:]
 
 
 def own_series(points):
@@ -250,7 +263,6 @@ def build(meta, hist, today):
             "sv": round((parts_sum - price) / parts_sum, 4) if parts_sum else 0,
             "k": [s for s, _ in m["parts"]],
             "kq": [q for _, q in m["parts"]],  # how many of each part, in step with "k"
-            "x": [f"{short(meta[s]['name'])}{f' ×{q}' if q > 1 else ''}" for s, q in m["parts"] if s in meta],
         })
         rec.update(price_stats(hist.points[sku], today))
         rec["o"] = own_series(hist.points[sku])
@@ -310,14 +322,28 @@ def main():
         shutil.rmtree(OUT)
     shutil.copytree(WEB, OUT)
     (OUT / ".nojekyll").write_text("")
+    # The whole history goes to history.json; data.json keeps what every card needs.
+    # A bundle's whole history is its own change points, so only products ship `h` there.
+    start = today - dt.timedelta(days=RECENT_DAYS - 1)
+    history = {"h": {}, "o": {}}
+    for rec in products + bundles:
+        history["o"][rec["s"]] = rec.pop("o")
+        if "via" in rec:
+            history["h"][rec["s"]] = rec["h"]
+        rec["h"] = recent(rec["h"], start)
+    live = {p["s"] for p in products}
+    part_names = {s: short(meta[s]["name"]) for b in bundles for s in b["k"] if s not in live and s in meta}
+
     payload = {
         "generated": now.isoformat(timespec="minutes"),
         "trackedSince": tracked_since.isoformat(),
         "minDaysForTypical": MIN_DAYS_FOR_TYPICAL,
         "products": products,
         "bundles": bundles,
+        "partNames": part_names,
     }
     (OUT / "data.json").write_text(json.dumps(payload, separators=(",", ":"), ensure_ascii=False))
+    (OUT / "history.json").write_text(json.dumps(history, separators=(",", ":"), ensure_ascii=False))
     write_feed(drops, now)
     cheaper = sum(1 for p in products if p["via"])
     print(f"built {len(products)} products ({cheaper} cheapest in a bundle), {len(bundles)} bundles, "
