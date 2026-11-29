@@ -36,6 +36,14 @@ colors:
   good-night: "oklch(0.8 0.14 150)"
   good-bg-night: "oklch(0.32 0.06 150)"
   bad-night: "oklch(0.72 0.17 28)"
+  series-1: "#257de0"
+  series-2: "#f47230"
+  series-3: "#00b894"
+  series-4: "#f2a600"
+  series-1-night: "#338ced"
+  series-2-night: "#e76624"
+  series-3-night: "#00a888"
+  series-4-night: "#d28e05"
 typography:
   display:
     fontFamily: "Barlow Condensed, Barlow, ui-sans-serif, system-ui, sans-serif"
@@ -251,8 +259,11 @@ A warm freight palette: brown carton, near-white stock, warm black ink, one hi-v
 - **Hairline Rule** (`rule`): the 1px inner rules inside a label (manifest rows, history divider, list rows). Never the outer border; that is always 2px ink.
 - **Photo Well** (`photo-well`, `photo-well-ink`): pure white behind product photography so store images sit on their own white; at night the well is a light warm grey (`photo-well-night`) and photos multiply into it. `photo-well-ink` colours the no-image icon.
 
+### Chart Series
+- **Series 1–4** (`series-1` … `series-4`: blue, orange, aqua, amber): the lines of the price history chart, and only those. They name *which item or way of buying* a line is, never whether it is good or bad. They are assigned in this fixed order and stay with the item: removing one compared item never repaints the others. The order and both modes' steps pass a colour-vision check (worst adjacent ΔE 11.8 light, 11.1 night) against the label surface. Three light steps are under 3:1 on the label, so every line is also named by the legend, a direct end label and the change table, never by colour alone. Text never wears a series colour; a short 2px line key beside the text carries it.
+
 ### Named Rules
-**The Three Signals Rule.** Green is a saving, red is dearer than the parts or above usual, yellow is "take note". No colour carries any other meaning, and no element is coloured for decoration.
+**The Three Signals Rule.** Green is a saving, red is dearer than the parts or above usual, yellow is "take note". No colour carries any other meaning, and no element is coloured for decoration. The one exception is the chart series, which identify lines and say nothing about good or bad. In price history, a price that went down is saving green and one that went up is signal red.
 
 **The Fixed Livery Rule.** The black bar and the hi-vis band keep the same colours in light and dark mode; only the carton and the labels change.
 
@@ -367,6 +378,13 @@ A 36px step line in ink at 1.5px over a 1px hairline baseline, no area fill, end
 ### List History
 Under the plan's buys, "This list over time" in Label Caps: the plan re-run on each past day's prices, so it ends on today's total. The same Sparkline once it can draw, low and high with dates, then the latest five changes as hairline-ruled rows (date left; change in saving green or signal red, then the total). Days when something was out of stock are marked "Not all in stock" and left out of the low, high and line. A "Lowest yet" good badge when today is the low. Each list row also carries its history badges and low/high/usual line.
 
+### Price History (item page)
+Every label ends with a "Price history and compare" link (12px, muted, line-chart icon) to the item's own page (`#q=SKU`). There, the label sits on the left and a history panel (label stock, "Price history" in the title style) fills the rest; on phones the panel follows the label.
+- **Then and now:** a hairline-ruled strip of readouts ("7 days ago", "30 days ago", "90 days ago", "First seen"), each the old price in condensed bold and "Now down $x (y%)" in saving green or "Now up" in signal red. A readout only appears once the history reaches back that far.
+- **Chart:** step lines at 2px on one $ axis with 1px hairline gridlines, 11px muted ticks, gaps where a price did not exist (out of stock on its own), and a 9px dot ringed in label stock at today. Products draw "Cheapest way" (series 1) against "On its own" (series 2); bundles draw "Bundle price" against "Parts alone". Line ends carry direct labels (value bold, name muted) when the chart is at least 560px wide, pushed apart with a short leader where they meet. Hover, tap or arrow keys move a 1px ink crosshair and a popover listing every line's value that day, value first.
+- **Compare:** a "Compare with another product or bundle" search adds up to three more items, kept in the link (`&vs=SKU2,SKU3`). Each item becomes one line, a "Price / % change" segmented toggle (pressed side reversed) re-scales the lines to each item's first price, and a table lists today, low, high and the change since first seen, each row keyed by its line, with a × to remove it.
+- **Every price change:** a collapsible table of each change date, newest first, one column per line, with changed cells in semibold and their difference in green or red. It is the chart's numbers without hovering.
+
 ## Do's and Don'ts
 
 ### Do:
@@ -379,9 +397,10 @@ Under the plan's buys, "This list over time" in Label Caps: the plan re-run on e
 
 ### Don't:
 - **Don't** use rounded corners, soft cards or drop shadows on labels, chips, buttons or badges; the only shadow is the floating autocomplete list.
-- **Don't** colour anything for decoration, including a blue or brand accent; there are three signal colours and they mean one thing each.
+- **Don't** colour anything for decoration, including a blue or brand accent (the chart series identify lines and are not accents); there are three signal colours and they mean one thing each.
 - **Don't** use red for errors, destructive actions or emphasis; red means dearer than the parts or above the usual price.
 - **Don't** add a third size inside a label to rank things; use weight, condensed caps or reversal.
 - **Don't** draw a sparkline for a price that has not moved.
+- **Don't** put more than four lines or a second y-axis on a history chart; very different prices go on the "% change" scale instead.
 - **Don't** change the black bar or the hi-vis band between light and dark mode.
 - **Don't** borrow 4WD Supacentre or Adventure Kings logos, colours or branding; the site's own mark is the hi-vis tag.
