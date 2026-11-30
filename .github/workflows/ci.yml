@@ -1,0 +1,50 @@
+name: Tests
+
+# Runs the tests and a full build on pull requests and on any push that touches code.
+# It never deploys; update.yml does that. Daily price-data commits only touch data/,
+# so they don't trigger it.
+on:
+  pull_request:
+  push:
+    paths: ["web/**", "scraper/**", ".github/workflows/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Scraper and build tests
+        run: python -m unittest discover -s scraper/tests -v
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Frontend tests
+        working-directory: web
+        run: npm ci && npm test
+
+      - name: Type-check and build the frontend
+        working-directory: web
+        run: npm run build
+
+      # The whole site from the committed data, so a build.py change that breaks on real
+      # data fails here rather than in the daily deploy.
+      - name: Build the site
+        run: python scraper/build.py
