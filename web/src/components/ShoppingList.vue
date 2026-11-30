@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watchEffect } from "vue";
-import { Check, Gift, ImageOff, Link2, Minus, Plus, ShoppingCart, Trash2, TriangleAlert, Undo2 } from "@lucide/vue";
+import { Check, Gift, ImageOff, Link2, Minus, Plus, ShoppingCart, Target, Trash2, TriangleAlert, Undo2 } from "@lucide/vue";
 import { Button } from "@/components/ui/button";
 import { historyBadges, loadHistory, money, pct, shortDate, shortName, statsLine, thumbUrl, type Bundle, type Product } from "@/lib/data";
 import { rankMatches } from "@/lib/search";
@@ -11,6 +11,7 @@ import Sparkline from "./Sparkline.vue";
 import ToneBadge from "./ToneBadge.vue";
 import { MAX_QTY, useShoppingList } from "@/composables/useShoppingList";
 import { itemsParam, useFilters } from "@/composables/useFilters";
+import { targetMet, useListTarget } from "@/composables/useListTarget";
 
 const props = defineProps<{ products: Product[]; bundles: Bundle[]; bySku: Map<string, Product>; asOf: string }>();
 
@@ -100,6 +101,24 @@ const saving = computed(() => {
   if (!p || p.separate == null || p.separate - p.total < 0.005) return null;
   return { amount: p.separate - p.total, pct: (p.separate - p.total) / p.separate };
 });
+
+/* ---------- a target price for the whole list ---------- */
+
+const listTarget = useListTarget();
+const targetDraft = ref<string>(listTarget.target.value != null ? String(listTarget.target.value) : "");
+const editingTarget = ref(false);
+const met = computed(() => !!plan.value && targetMet(plan.value.total, !plan.value.unavailable.length, listTarget.target.value));
+function saveTarget() {
+  const v = parseFloat(targetDraft.value.replace(/[$,\s]/g, ""));
+  listTarget.set(Number.isFinite(v) ? v : null);
+  targetDraft.value = listTarget.target.value != null ? String(listTarget.target.value) : "";
+  editingTarget.value = false;
+}
+function clearTarget() {
+  listTarget.set(null);
+  targetDraft.value = "";
+  editingTarget.value = false;
+}
 
 /* ---------- a list opened from a shared link ---------- */
 
@@ -322,6 +341,26 @@ const qtyBtn = "flex size-9 items-center justify-center hover:bg-muted disabled:
           <p v-if="!plan.exact" class="border-t border-rule px-4 py-2 text-xs text-muted-foreground">
             This list is large, so this is a very good plan rather than a guaranteed best one.
           </p>
+          <!-- a target price: checked whenever the site is opened in this browser -->
+          <div class="border-t border-rule px-4 py-2 text-sm">
+            <p v-if="listTarget.target.value != null && !editingTarget" class="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <Target class="size-4 shrink-0" :class="met ? 'text-good' : 'text-muted-foreground'" />
+              <span v-if="met" class="font-semibold text-good">Under your {{ money(listTarget.target.value) }} target</span>
+              <span v-else>Target {{ money(listTarget.target.value) }}<template v-if="plan.unavailable.length"> · waiting for everything to be in stock</template><template v-else> · {{ money(plan.total - listTarget.target.value) }} to go</template></span>
+              <button type="button" class="min-h-8 text-muted-foreground underline hover:text-foreground pointer-coarse:min-h-11" @click="editingTarget = true">Change</button>
+              <button type="button" class="min-h-8 text-muted-foreground underline hover:text-foreground pointer-coarse:min-h-11" @click="clearTarget">Remove</button>
+            </p>
+            <form v-else class="flex flex-wrap items-center gap-2" @submit.prevent="saveTarget">
+              <label for="list-target" class="text-muted-foreground">Tell me when this list is under</label>
+              <span class="inline-flex items-center border-2 border-border bg-card">
+                <span class="pl-2 text-muted-foreground">$</span>
+                <input id="list-target" v-model="targetDraft" type="text" inputmode="decimal" autocomplete="off" :placeholder="String(Math.floor(plan.total * 0.9))" class="w-24 bg-transparent px-1.5 py-1 tabular-nums outline-none" />
+              </span>
+              <Button type="submit" variant="outline" size="sm" class="rounded-none border-2 border-border">Set</Button>
+              <button v-if="editingTarget" type="button" class="min-h-8 text-muted-foreground underline hover:text-foreground" @click="editingTarget = false">Cancel</button>
+              <span class="basis-full text-xs text-muted-foreground">Checked each time you open this site in this browser; a note shows on every page when it's met.</span>
+            </form>
+          </div>
         </div>
 
         <div v-if="plan.unavailable.length" class="flex gap-2 border-b-2 border-border bg-hivis p-4 text-sm text-hivis-ink">

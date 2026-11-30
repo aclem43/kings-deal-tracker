@@ -6,6 +6,7 @@ import vue from "@vitejs/plugin-vue";
 import tailwindcss from "@tailwindcss/vite";
 
 // In dev, serve the data that scraper/build.py wrote to ../_site.
+const SITE_FILE = /^(data\.json|history\.json|feed\.xml|feed\/[\w.-]+\.xml)$/;
 function siteData(): Plugin {
   const site = fileURLToPath(new URL("../_site", import.meta.url));
   return {
@@ -13,7 +14,7 @@ function siteData(): Plugin {
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const name = (req.url || "").split("?")[0].replace(/^\//, "");
-        if (name !== "data.json" && name !== "feed.xml") return next();
+        if (!SITE_FILE.test(name)) return next();
         const file = path.join(site, name);
         if (!fs.existsSync(file)) {
           res.statusCode = 404;

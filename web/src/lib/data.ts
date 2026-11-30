@@ -19,6 +19,7 @@ interface BaseRaw {
   ty: number | null; // usual (typical) price
   pv: number | null; // previous price
   pd: string | null; // date of last change
+  pb?: [number, number] | null; // days at or below today's price, days in stock (usual-price window); null until there's enough history
   h: [string, number][]; // recent history (the last 90 days), enough for the card sparkline
   // Loaded on demand from history.json (loadHistory), not part of data.json:
   hf?: [string, number][]; // the whole history
@@ -130,6 +131,7 @@ export function historyBadges(p: Item): BadgeInfo[] {
   const bt = p.belowTypical;
   if (bt != null && bt >= 0.02) out.push({ text: `${pct(bt)} below usual`, tone: "good", hint: USUAL_HINT });
   if (p.atLow) out.push({ text: "All-time low", tone: "good", hint: "The lowest price seen since tracking began" });
+  else if (rarePrice(p)) out.push({ text: "Rare price", tone: "good", hint: oftenText(p) });
   if (p.recentDrop && bt == null) out.push({ text: `Down ${pct(p.dropPct)}`, tone: "good", hint: `Compared with the previous price, ${money(p.pv!)}` });
   if (bt != null && bt <= -0.02) out.push({ text: `${pct(-bt)} above usual`, tone: "bad", hint: USUAL_HINT });
   if (!p.st) out.push({ text: "Out of stock", tone: "warn" });
@@ -171,6 +173,16 @@ export function statsLine(p: Item): string {
     p.ty ? `Usual ${money(p.ty)}` : "",
   ].filter(Boolean).join(" · ");
 }
+
+// "$39.95 or less on 3 of the last 30 days it was in stock": how often today's price comes up.
+export function oftenText(p: Item): string {
+  if (!p.pb) return "";
+  const [n, of] = p.pb;
+  return `${money(p.p)} or less on ${n === of ? "every one" : n} of the last ${of} day${of === 1 ? "" : "s"} it was in stock`;
+}
+
+// Today's price came up on at most a fifth of the in-stock days, and the price does move.
+export const rarePrice = (p: Item) => !!p.st && !!p.pb && p.hi > p.lo && p.pb[1] >= 7 && p.pb[0] / p.pb[1] <= 0.2;
 
 export const hasHistory = (p: Item) => p.hi > p.lo || p.ty != null;
 

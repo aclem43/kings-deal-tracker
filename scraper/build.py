@@ -37,6 +37,7 @@ MIN_DAYS_FOR_TYPICAL = 14  # don't claim a "usual price" from a few days of data
 TOP_BUNDLES = 3             # cheapest bundles listed on each product card
 FEED_DAYS = 14
 FEED_LIMIT = 200
+ITEM_FEED_LIMIT = 30       # entries in each item's own alert feed (feed/<sku>.xml)
 RECENT_DAYS = 90           # history kept in data.json for the card sparklines
 SITE_URL = "https://aclem43.github.io/kings-deal-tracker/"  # used for links in the RSS feed
 AEST = dt.timezone(dt.timedelta(hours=10))
@@ -110,12 +111,19 @@ def price_stats(points, today, cuts=None):
         since = d
     if cuts is not None and prev is not None and price < prev and since not in cuts:
         prev = None
+    # How often it could be bought for today's price or less: [such days, days in stock], over
+    # the same window as the usual price. Only once there is enough history, and only when
+    # today's price can be paid.
+    often = None
+    if typical is not None and points[-1][2] == "1":
+        often = [sum(1 for p in window if p <= price + 0.005), len(window)]
     return {
         "lo": min(buyable),
         "hi": max(buyable),
         "ty": typical,
         "pv": prev,
         "pd": since.isoformat() if prev is not None else None,
+        "pb": often,
         "h": [[d.isoformat(), p] for d, p in listed],
     }
 
@@ -190,6 +198,18 @@ def price_cuts(hist, series):
     return cuts
 
 
+def restocks(series):
+    """[(day, price)] for each time it came back into stock (or back on sale) at `price`."""
+    return [(d1, p1) for (_, _, s0, *_), (d1, p1, s1, *_) in zip(series, series[1:]) if s0 != "1" and s1 == "1"]
+
+
+def events(cuts, back):
+    """One item's alert-worthy moments, newest first: ("cut", day, old, new) / ("back", day, None, price)."""
+    out = [("cut", d, p0, p1) for d, p0, p1 in cuts] + [("back", d, None, p) for d, p in back]
+    out.sort(key=lambda e: e[1], reverse=True)
+    return out[:ITEM_FEED_LIMIT]
+
+
 def build(meta, hist, today):
     bundles = {s: m for s, m in meta.items() if m.get("parts") and hist.live(s)}
     bundles_with = defaultdict(list)  # component sku -> bundle skus that contain it
@@ -236,6 +256,7 @@ def build(meta, hist, today):
         })
         cuts = price_cuts(hist, series)
         rec.update(price_stats(series, today, {d for d, _, _ in cuts}))
+        rec["_ev"] = events(cuts, restocks(series))
         rec["o"] = own_series(hist.points[sku])
         products.append(rec)
         drops.extend((d, p0, p1, rec) for d, p0, p1 in cuts)
@@ -264,7 +285,9 @@ def build(meta, hist, today):
             "k": [s for s, _ in m["parts"]],
             "kq": [q for _, q in m["parts"]],  # how many of each part, in step with "k"
         })
+        own = [(d, p, st, sku) for d, p, st in hist.points[sku]]
         rec.update(price_stats(hist.points[sku], today))
+        rec["_ev"] = events(price_cuts(hist, own), restocks(own))
         rec["o"] = own_series(hist.points[sku])
         bundle_recs.append(rec)
     return products, bundle_recs, drops
@@ -278,33 +301,72 @@ def price_drops(cuts, today):
     return drops[:FEED_LIMIT]
 
 
-def write_feed(drops, now):
+def item_link(rec):
+    """The item's own page on this site (the store's page if SITE_URL isn't set)."""
+    if not SITE_URL:
+        return rec["u"]
+    return SITE_URL + ("#q=" if "via" in rec else "#view=bundles&q=") + rec["s"]
+
+
+def rss(title, link, description, now, entries):
+    """An RSS 2.0 document. entries: [(day iso, title, link, description, guid)]."""
     items = []
-    for day, pct, prod, old, new in drops:
+    for day, t, l, desc, guid in entries:
         when = dt.datetime.combine(dt.date.fromisoformat(day), dt.time(6), AEST)
-        title = f"{short(prod['n'])}: ${new:,.2f} (was ${old:,.2f}, -{pct:.0%})"
-        how = "on its own" if not prod["via"] else "in a bundle"
-        link = SITE_URL + "#q=" + prod["s"] if SITE_URL else prod["u"]
         items.append(
             "<item>"
-            f"<title>{escape(title)}</title>"
-            f"<link>{escape(link)}</link>"
-            f"<description>{escape(f'Cheapest way to get it now: {how}.')}</description>"
-            f"<guid isPermaLink=\"false\">{escape(prod['s'])}-{day}-{new:.2f}</guid>"
+            f"<title>{escape(t)}</title>"
+            f"<link>{escape(l)}</link>"
+            f"<description>{escape(desc)}</description>"
+            f"<guid isPermaLink=\"false\">{escape(guid)}</guid>"
             f"<pubDate>{format_datetime(when)}</pubDate>"
             "</item>"
         )
-    feed = (
+    return (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<rss version="2.0"><channel>'
-        "<title>Kings / 4WD Supacentre price drops</title>"
-        f"<link>{escape(SITE_URL or 'https://www.4wdsupacentre.com.au/')}</link>"
-        "<description>Products whose cheapest price (alone or in a bundle) dropped in the last two weeks.</description>"
+        f"<title>{escape(title)}</title>"
+        f"<link>{escape(link)}</link>"
+        f"<description>{escape(description)}</description>"
         f"<lastBuildDate>{format_datetime(now)}</lastBuildDate>"
         + "".join(items)
         + "</channel></rss>\n"
     )
-    (OUT / "feed.xml").write_text(feed)
+
+
+def write_feed(drops, now):
+    entries = []
+    for day, pct, prod, old, new in drops:
+        how = "on its own" if not prod["via"] else "in a bundle"
+        entries.append((day, f"{short(prod['n'])}: ${new:,.2f} (was ${old:,.2f}, -{pct:.0%})", item_link(prod),
+                        f"Cheapest way to get it now: {how}.", f"{prod['s']}-{day}-{new:.2f}"))
+    (OUT / "feed.xml").write_text(rss(
+        "Kings / 4WD Supacentre price drops", SITE_URL or "https://www.4wdsupacentre.com.au/",
+        "Products whose cheapest price (alone or in a bundle) was cut in the last two weeks.", now, entries))
+
+
+def write_item_feeds(recs, now):
+    """feed/<sku>.xml for every product and bundle: its price cuts and returns to stock,
+    so a watch list can be followed in any feed reader. Written even when empty, so a
+    subscription never breaks."""
+    folder = OUT / "feed"
+    folder.mkdir()
+    for rec in recs:
+        name = short(rec["n"])
+        what = "cheapest price (alone or in a bundle)" if "via" in rec else "bundle price"
+        entries = []
+        for kind, day, old, new in rec.pop("_ev"):
+            d = day.isoformat()
+            if kind == "cut":
+                title = f"{name}: ${new:,.2f} (was ${old:,.2f}, -{(old - new) / old:.0%})"
+                desc = f"Its {what} was cut."
+            else:
+                title = f"{name}: back in stock at ${new:,.2f}"
+                desc = f"It can be bought again; {what} ${new:,.2f}."
+            entries.append((d, title, item_link(rec), desc, f"{rec['s']}-{kind}-{d}-{new:.2f}"))
+        (folder / f"{rec['s']}.xml").write_text(rss(
+            f"{name}: price cuts and restocks", item_link(rec),
+            f"Price cuts and returns to stock for {rec['n']}, from Kings Deal Tracker (unofficial).", now, entries))
 
 
 def main():
@@ -322,6 +384,7 @@ def main():
         shutil.rmtree(OUT)
     shutil.copytree(WEB, OUT)
     (OUT / ".nojekyll").write_text("")
+    write_item_feeds(products + bundles, now)  # takes each record's alert events out ("_ev")
     # The whole history goes to history.json; data.json keeps what every card needs.
     # A bundle's whole history is its own change points, so only products ship `h` there.
     start = today - dt.timedelta(days=RECENT_DAYS - 1)

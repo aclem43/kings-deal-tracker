@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { useColorMode, useEventListener, useIntersectionObserver } from "@vueuse/core";
-import { ArrowDownUp, ArrowLeft, Moon, PackageSearch, RotateCw, Rss, Sun, SunMoon, X } from "@lucide/vue";
+import { ArrowDownUp, ArrowLeft, Moon, PackageSearch, RotateCw, Rss, Sun, SunMoon, Target, X } from "@lucide/vue";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -13,11 +13,14 @@ import ProductCard from "@/components/ProductCard.vue";
 import BundleCard from "@/components/BundleCard.vue";
 import ShoppingList from "@/components/ShoppingList.vue";
 import PriceHistory from "@/components/PriceHistory.vue";
-import { daysAgo, isProduct, shortName, type Bundle, type Item, type Payload, type Product, type View, loadData } from "@/lib/data";
+import { daysAgo, isProduct, money, shortName, type Bundle, type Item, type Payload, type Product, type View, loadData } from "@/lib/data";
 import { SORTS, useFilters, type Flag } from "@/composables/useFilters";
 import { queryWords } from "@/lib/search";
 import { useWatchList } from "@/composables/useWatchList";
 import { useShoppingList } from "@/composables/useShoppingList";
+import { targetMet, useListTarget } from "@/composables/useListTarget";
+import { optimise } from "@/lib/optimise";
+import { downloadWatchList } from "@/lib/feeds";
 
 const PAGE = 60;
 // Scrolling loads more on its own up to this many; after that "Show more" asks, so the
@@ -30,6 +33,16 @@ const watchList = useWatchList();
 const shopping = useShoppingList();
 const listCount = computed(() => Object.keys(shopping.items.value).filter((s) => bySku.value.has(s)).length);
 
+// The shopping list against its target price, checked on every view whenever the site opens.
+const { target } = useListTarget();
+const targetDismissed = ref(false);
+const listUnderTarget = computed(() => {
+  if (target.value == null || !listCount.value) return null;
+  const needs = new Map(Object.entries(shopping.items.value).filter(([s]) => bySku.value.has(s)));
+  const plan = optimise(needs, bySku.value, bundles.value);
+  return targetMet(plan.total, !plan.unavailable.length, target.value) ? plan.total : null;
+});
+
 const meta = shallowRef<Payload | null>(null);
 const products = shallowRef<Product[]>([]);
 const bundles = shallowRef<Bundle[]>([]);
@@ -40,6 +53,7 @@ const bySku = computed(() => new Map(products.value.map((p) => [p.s, p])));
 const allBySku = computed(() => new Map<string, Item>([...products.value, ...bundles.value].map((p) => [p.s, p])));
 const known = computed(() => new Set(allBySku.value.keys()));
 const watchCount = computed(() => [...watchList.set.value].filter((s) => known.value.has(s)).length);
+const followWatchList = () => downloadWatchList([...watchList.set.value].map((s) => allBySku.value.get(s)).filter((p): p is Item => !!p));
 
 const list = computed<Item[]>(() => (state.view === "products" ? products.value : bundles.value));
 
@@ -333,6 +347,15 @@ function skipToResults() {
 
     <main class="mx-auto w-full max-w-[90rem] flex-1 px-4 sm:px-6">
       <!-- loading failed: say why and offer a retry -->
+      <div v-if="!error && !loading && listUnderTarget != null && !targetDismissed && state.view !== 'list'" role="status" class="mt-4 flex items-center gap-3 border-2 border-border bg-good px-4 py-2 text-sm text-background">
+        <Target class="size-5 shrink-0" />
+        <p class="min-w-0 flex-1">
+          <strong class="font-bold">Your shopping list is {{ money(listUnderTarget) }} today</strong>, under your {{ money(target!) }} target.
+          <a href="#view=list" class="font-semibold whitespace-nowrap underline">See the plan</a>
+        </p>
+        <button type="button" class="flex size-8 shrink-0 items-center justify-center hover:bg-background/15 pointer-coarse:size-11" aria-label="Dismiss" title="Dismiss" @click="targetDismissed = true"><X class="size-4" /></button>
+      </div>
+
       <div v-if="error" role="alert" class="label-stock mx-auto my-12 flex max-w-lg flex-col items-start gap-3 p-5">
         <h1 class="font-heading text-2xl font-bold uppercase">Prices didn't load</h1>
         <p class="text-sm">{{ error }} The data is a single file refreshed once a day; trying again usually works.</p>
@@ -384,6 +407,13 @@ function skipToResults() {
                 <span class="truncate">containing <strong class="font-semibold">{{ shortName(hasBase.n) }}</strong></span>
                 <button type="button" class="flex size-7 items-center justify-center hover:bg-muted pointer-coarse:size-11" aria-label="Show all bundles" title="Show all bundles" @click="state.has = ''"><X class="size-4" /></button>
               </span>
+              <button
+                v-if="state.watchonly && watchCount"
+                type="button"
+                class="inline-flex min-h-9 items-center gap-1.5 px-1 text-sm font-semibold text-page-ink hover:underline pointer-coarse:min-h-11"
+                title="Download your watch list as an OPML file: import it into any feed reader to get each item's price cuts and restocks"
+                @click="followWatchList"
+              ><Rss class="size-4" /> Follow in a feed reader</button>
             </div>
             <div class="flex shrink-0 flex-col items-end">
               <Select v-model="state.sort">

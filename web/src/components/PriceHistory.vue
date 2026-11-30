@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { ChevronRight, X } from "@lucide/vue";
+import { ChevronRight, Rss, X } from "@lucide/vue";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import HistoryChart from "./HistoryChart.vue";
 import SearchAutocomplete, { type Suggestion } from "./SearchAutocomplete.vue";
 import { useFilters } from "@/composables/useFilters";
-import { isProduct, loadHistory, money, pct, shortDate, shortName, thumbUrl, type Item, type Product } from "@/lib/data";
+import { isProduct, loadHistory, oftenText, money, pct, shortDate, shortName, thumbUrl, type Item, type Product } from "@/lib/data";
 import { rankMatches } from "@/lib/search";
+import { feedUrl } from "@/lib/feeds";
 import { changeRows, compareSeries, deltas, detailSeries, mainSeries, TODAY, valueAt } from "@/lib/history";
 
 // One item's price over time, or that item against up to three others. The compared
@@ -89,6 +90,9 @@ const days = computed(() => Math.round((new Date(TODAY).getTime() - new Date(pro
         <p class="text-[0.8125rem] text-muted-foreground">
           Prices collected once a day since {{ shortDate(trackedSince) }} ({{ days }} day{{ days === 1 ? "" : "s" }})<template v-if="comparing"> · cheapest way to buy each one</template>
         </p>
+        <a v-if="!comparing" :href="feedUrl(item.s)" class="mt-0.5 inline-flex min-h-8 items-center gap-1 text-[0.8125rem] text-muted-foreground hover:text-foreground hover:underline pointer-coarse:min-h-11" title="An RSS feed of this item's price cuts and returns to stock, for any feed reader">
+          <Rss class="size-3.5" /> Follow price cuts and restocks (RSS)
+        </a>
       </div>
       <div v-if="comparing" class="flex border-2 border-border text-sm font-semibold" role="group" aria-label="Chart scale">
         <button type="button" class="min-h-8 px-2.5 pointer-coarse:min-h-11" :class="!change ? 'bg-primary text-primary-foreground' : 'hover:bg-muted'" :aria-pressed="!change" @click="change = false">Price</button>
@@ -108,6 +112,10 @@ const days = computed(() => Math.round((new Date(TODAY).getTime() - new Date(pro
       </div>
     </dl>
 
+    <p v-if="!comparing && item.pb" class="-mt-1 text-[0.8125rem]" :title="`Counted over the same window as the usual price`">
+      <span class="font-semibold">{{ oftenText(item) }}.</span>
+      <template v-if="item.pb[0] === item.pb[1] && item.hi > item.lo"> It hasn't cost more in that time.</template>
+    </p>
     <HistoryChart :series="series" :change="comparing && change" />
     <p v-if="!comparing && !moved" class="-mt-2 text-[0.8125rem] text-muted-foreground">
       No price change since it was first seen on {{ shortDate(main.points[0]?.d ?? trackedSince) }}.
