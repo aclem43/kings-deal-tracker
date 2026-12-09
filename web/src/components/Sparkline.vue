@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed } from "vue";
-import { DAY, money, today, type Item } from "@/lib/data";
+import { computed, ref } from "vue";
+import { DAY, money, shortDate, today, type Item } from "@/lib/data";
 
 // Takes an item, or any series with the same shape (the shopping list's total over time).
 type Series = Pick<Item, "h" | "lo" | "hi" | "p">;
@@ -33,14 +33,51 @@ const chart = computed(() => {
   d += `H${W}`;
   return {
     d,
+    pts,
+    start,
+    end,
+    x,
+    y,
     cy: y(props.item.p),
     label: (props.label ?? "Price history") + ": " + h.map(([dd, v]) => `${dd} ${money(v)}`).join(", "),
+  };
+});
+
+// Hovering reads the price on the day under the pointer.
+const hoverT = ref<number | null>(null);
+function onMove(e: PointerEvent) {
+  const c = chart.value;
+  if (!c) return;
+  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  const frac = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+  hoverT.value = Math.round((c.start + frac * (c.end - c.start)) / DAY) * DAY;
+}
+const tip = computed(() => {
+  const c = chart.value;
+  if (!c || hoverT.value == null) return null;
+  const t = Math.min(c.end, Math.max(c.start, hoverT.value));
+  let v = c.pts[0][1];
+  for (const [pt, pv] of c.pts) if (pt <= t) v = pv;
+  const iso = new Date(t).toISOString().slice(0, 10);
+  const left = (c.x(t) / W) * 100;
+  return {
+    left,
+    top: (c.y(v) / H) * 100,
+    flip: left > 50,
+    date: shortDate(iso) + (t >= today.getTime() ? " · today" : ""),
+    price: money(v),
   };
 });
 </script>
 
 <template>
-  <div v-if="chart" class="relative h-9 w-full">
+  <div
+    v-if="chart"
+    class="relative h-9 w-full touch-pan-y"
+    @pointermove="onMove"
+    @pointerdown="onMove"
+    @pointerleave="hoverT = null"
+  >
     <svg
       class="absolute inset-0 h-full w-full overflow-visible"
       :viewBox="`0 0 ${W} ${H}`"
@@ -55,5 +92,21 @@ const chart = computed(() => {
       class="absolute right-0 size-2 translate-x-1/2 -translate-y-1/2 bg-foreground ring-2 ring-card"
       :style="{ top: `${(chart.cy / H) * 100}%` }"
     />
+    <template v-if="tip">
+      <span class="pointer-events-none absolute inset-y-0 w-px -translate-x-1/2 bg-muted-foreground" :style="{ left: `${tip.left}%` }" />
+      <span
+        class="pointer-events-none absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground ring-2 ring-card"
+        :style="{ left: `${tip.left}%`, top: `${tip.top}%` }"
+      />
+      <div
+        class="pointer-events-none absolute bottom-full z-10 mb-1 border-2 border-border bg-popover px-2 py-1 text-xs whitespace-nowrap text-popover-foreground shadow-sm"
+        :class="tip.flip ? '-translate-x-full' : ''"
+        :style="tip.flip ? { left: `calc(${tip.left}% - 6px)` } : { left: `calc(${tip.left}% + 6px)` }"
+        aria-hidden="true"
+      >
+        <span class="text-muted-foreground">{{ tip.date }}</span>
+        <strong class="ml-1.5 font-bold tabular-nums">{{ tip.price }}</strong>
+      </div>
+    </template>
   </div>
 </template>
