@@ -28,6 +28,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
 PRODUCTS_FILE = DATA / "products.json"
 CHANGES_FILE = DATA / "changes.csv"
+LAST_SCRAPE_FILE = DATA / "last_scrape.txt"  # AEST date of the last successful scrape
 CHANGE_FIELDS = ["date", "sku", "price", "stock"]  # stock: 1 in stock, 0 out of stock, gone = delisted
 # The store moved from Magento to Shopify in Dec 2026. Shopify's public feed has no categories
 # or bundle contents, so these keep the values recorded from the old store (empty for new SKUs).
@@ -189,6 +190,8 @@ def main():
     # One product per line: line-based git diffs stay small when a single product changes.
     lines = [f"{json.dumps(k)}:{json.dumps(v, sort_keys=True, ensure_ascii=False)}" for k, v in sorted(meta.items())]
     PRODUCTS_FILE.write_text("{\n" + ",\n".join(lines) + "\n}\n")
+    # The workflow's later backup run reads this to skip a day that is already recorded.
+    LAST_SCRAPE_FILE.write_text(today + "\n")
     print(f"{today}: {len(current)} products, {len(rows)} changes recorded")
 
 

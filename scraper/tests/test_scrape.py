@@ -1,6 +1,7 @@
 """Tests for scraper/scrape.py, with the store's API stubbed out.
 Run from the repo root: python3 -m unittest discover -s scraper/tests"""
 import csv
+import datetime as dt
 import json
 import pathlib
 import sys
@@ -62,6 +63,7 @@ class Main(unittest.TestCase):
             mock.patch.object(scrape, "DATA", self.dir),
             mock.patch.object(scrape, "PRODUCTS_FILE", self.dir / "products.json"),
             mock.patch.object(scrape, "CHANGES_FILE", self.dir / "changes.csv"),
+            mock.patch.object(scrape, "LAST_SCRAPE_FILE", self.dir / "last_scrape.txt"),
         ]
         for p in self.patches:
             p.start()
@@ -91,6 +93,19 @@ class Main(unittest.TestCase):
         self.assertEqual(len(self.rows()), 11)
         meta = json.loads((self.dir / "products.json").read_text())
         self.assertEqual(len(meta), 10)
+
+    def test_records_the_date_of_a_successful_scrape(self):
+        self.run_day([item(f"S{i}", 10) for i in range(10)])
+        today = dt.datetime.now(dt.timezone(dt.timedelta(hours=10))).date().isoformat()
+        self.assertEqual((self.dir / "last_scrape.txt").read_text(), today + "\n")
+
+    def test_a_failed_scrape_records_no_date(self):
+        listings = [item(f"S{i}", 10) for i in range(10)]
+        self.run_day(listings)
+        (self.dir / "last_scrape.txt").unlink()
+        with self.assertRaises(SystemExit):
+            self.run_day(listings[:2])  # catalogue shrank: nothing saved
+        self.assertFalse((self.dir / "last_scrape.txt").exists())
 
     def test_a_listing_missed_by_the_pull_but_found_on_its_page_is_not_delisted(self):
         listings = [item(f"S{i}", 10) for i in range(10)]
