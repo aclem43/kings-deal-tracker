@@ -7,7 +7,7 @@ on:
   workflow_dispatch:        # "Run workflow" button in the Actions tab
   push:
     branches: [main]
-    paths: ["web/**", "scraper/build.py"]
+    paths: ["web/**", "scraper/build.py", "scraper/infer.py"]
 
 permissions:
   contents: write
@@ -24,6 +24,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       scrape: ${{ steps.scrape.outcome }}
+      commit: ${{ steps.commit.outcome }}
       done: ${{ steps.check.outputs.done }}
     steps:
       - uses: actions/checkout@v7
@@ -51,19 +52,31 @@ jobs:
         continue-on-error: true
         run: python scraper/scrape.py
 
+      # A push that still fails after retries doesn't stop the deploy: the site goes out with
+      # today's prices and the deploy job then fails the run. Uncommitted, today isn't recorded
+      # in data/last_scrape.txt, so the backup run scrapes again.
       - name: Commit new price data
+        id: commit
         if: steps.scrape.outcome == 'success'
+        continue-on-error: true
         run: |
           git config user.name "price-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/
           if git diff --cached --quiet; then
             echo "No changes"
-          else
-            git commit -m "Price data $(TZ=Australia/Brisbane date +%F)"
-            git pull --rebase
-            git push
+            exit 0
           fi
+          git commit -m "Price data $(TZ=Australia/Brisbane date +%F)"
+          for attempt in 1 2 3; do
+            if git pull --rebase && git push; then
+              exit 0
+            fi
+            git rebase --abort 2>/dev/null || true
+            echo "Push attempt $attempt failed; retrying in 20s"
+            sleep 20
+          done
+          exit 1
 
       - uses: actions/setup-node@v7
         if: steps.check.outputs.done != 'true'
@@ -114,4 +127,10 @@ jobs:
         if: needs.update.outputs.scrape == 'failure'
         run: |
           echo "::error::The scrape failed, so the site was deployed with the previous data. See the update job's Scrape catalogue step."
+          exit 1
+
+      - name: Fail the run if the price data wasn't committed
+        if: needs.update.outputs.commit == 'failure'
+        run: |
+          echo "::error::Today's prices were deployed but couldn't be pushed to the repo. See the update job's Commit new price data step."
           exit 1

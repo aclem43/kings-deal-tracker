@@ -23,6 +23,8 @@ PAUSE_SECONDS = 2  # between requests, to stay polite
 USER_AGENT = "Mozilla/5.0 (compatible; kings-price-tracker/1.0; daily price history)"
 IMAGE_WIDTH = 400  # Shopify's CDN resizes on request; originals are up to 3000px wide
 RECHECK_LIMIT = 300  # most missing listings to look up one by one before calling them delisted
+RECHECK_ATTEMPTS = 2  # tries per look-up; one that still fails leaves the listing as it was
+RECHECK_GIVE_UP = 5  # look-ups failing in a row: the store is refusing us, so stop looking
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
@@ -35,10 +37,15 @@ CHANGE_FIELDS = ["date", "sku", "price", "stock"]  # stock: 1 in stock, 0 out of
 KEPT_FIELDS = ("depts", "subs", "tags", "parts")
 
 
-def fetch_json(url, what, missing_ok=False):
-    """GET a JSON document, retrying on errors and rate limits; None for a 404 if missing_ok."""
+class FetchError(Exception):
+    pass
+
+
+def fetch_json(url, what, missing_ok=False, attempts=5):
+    """GET a JSON document, retrying on errors and rate limits; None for a 404 if missing_ok.
+    Raises FetchError when every attempt fails."""
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-    for attempt in range(5):
+    for attempt in range(attempts):
         wait = 15 * (attempt + 1)
         try:
             with urllib.request.urlopen(req, timeout=60) as resp:
@@ -54,9 +61,11 @@ def fetch_json(url, what, missing_ok=False):
             err = exc
         except (urllib.error.URLError, TimeoutError, ValueError) as exc:
             err = exc
+        if attempt + 1 == attempts:
+            break
         print(f"{what} attempt {attempt + 1} failed: {err}; retrying in {wait}s", file=sys.stderr)
         time.sleep(wait)
-    raise SystemExit(f"giving up on {what}")
+    raise FetchError(f"giving up on {what}: {err}")
 
 
 def fetch_page(page):
@@ -65,14 +74,27 @@ def fetch_page(page):
 
 
 def fetch_handles(handles):
-    """The products among `handles` the store still has, looked up one at a time."""
-    products = []
+    """Look `handles` up one at a time: (the products the store still has, the handles that
+    couldn't be checked). A look-up that fails (the store sometimes answers 403/503) doesn't
+    stop the run; after several failures in a row the rest are left unchecked too."""
+    products, unchecked, failing = [], [], 0
     for i, handle in enumerate(handles, 1):
+        if failing >= RECHECK_GIVE_UP:
+            unchecked.append(handle)
+            continue
         time.sleep(PAUSE_SECONDS)
-        data = fetch_json(f"{SITE}products/{handle}.json", f"re-check {i}/{len(handles)}", missing_ok=True)
+        try:
+            data = fetch_json(f"{SITE}products/{handle}.json", f"re-check {i}/{len(handles)}",
+                              missing_ok=True, attempts=RECHECK_ATTEMPTS)
+        except FetchError as exc:
+            print(exc, file=sys.stderr)
+            unchecked.append(handle)
+            failing += 1
+            continue
+        failing = 0
         if data and data.get("product"):
             products.append(data["product"])
-    return products
+    return products, unchecked
 
 
 def handle_of(url):
@@ -155,12 +177,19 @@ def main():
 
     # Paging can skip a listing when the catalogue shifts mid-pull. Before calling anything
     # delisted, look the missing ones up by their product page; only those still missing are gone.
+    # One that can't be looked up today stays as it was, and is looked for again tomorrow.
     missing = sorted(s for s, r in previous.items() if r["stock"] != "gone" and s not in current)
+    unchecked = set()
     if missing and len(missing) <= RECHECK_LIMIT:
         handles = sorted({handle_of(meta[s]["url"]) for s in missing if meta.get(s, {}).get("url")})
-        found = {s: p for s, p in parse(fetch_handles(handles)).items() if s in missing}
+        products, failed = fetch_handles(handles)
+        found = {s: p for s, p in parse(products).items() if s in missing}
         current.update(found)
-        print(f"{len(missing)} listings missing from the pull; {len(found)} found on their pages")
+        failed = set(failed)
+        unchecked = {s for s in missing if s not in found and meta.get(s, {}).get("url")
+                     and handle_of(meta[s]["url"]) in failed}
+        print(f"{len(missing)} listings missing from the pull; {len(found)} found on their pages"
+              + (f", {len(unchecked)} couldn't be checked and stay as they were" if unchecked else ""))
     elif missing:
         print(f"{len(missing)} listings missing from the pull; too many to re-check, recording them as gone")
 
@@ -177,7 +206,7 @@ def main():
         entry.update({k: p[k] for k in ("name", "url", "image", "type")})
 
     for sku, old in previous.items():
-        if sku not in current and old["stock"] != "gone":
+        if sku not in current and sku not in unchecked and old["stock"] != "gone":
             rows.append({"date": today, "sku": sku, "price": old["price"], "stock": "gone"})
 
     new_file = not CHANGES_FILE.exists()
@@ -196,4 +225,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except FetchError as exc:
+        raise SystemExit(f"{exc}; not saving")

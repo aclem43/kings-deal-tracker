@@ -72,10 +72,10 @@ class Main(unittest.TestCase):
         for p in self.patches:
             p.stop()
 
-    def run_day(self, listings, by_handle=()):
+    def run_day(self, listings, by_handle=(), unchecked=()):
         current = scrape.parse(listings)
         with mock.patch.object(scrape, "scrape", return_value=current), \
-                mock.patch.object(scrape, "fetch_handles", return_value=list(by_handle)) as fetch:
+                mock.patch.object(scrape, "fetch_handles", return_value=(list(by_handle), list(unchecked))) as fetch:
             scrape.main()
         return fetch
 
@@ -120,6 +120,13 @@ class Main(unittest.TestCase):
         self.run_day(listings[1:], by_handle=[])
         self.assertEqual(self.rows()[-1], ("S0", "10.00", "gone"))
 
+    def test_a_listing_that_couldnt_be_looked_up_stays_as_it_was(self):
+        listings = [item(f"S{i}", 10) for i in range(10)]
+        self.run_day(listings)
+        self.run_day(listings[2:], by_handle=[], unchecked=["s0"])
+        self.assertNotIn(("S0", "10.00", "gone"), self.rows())
+        self.assertIn(("S1", "10.00", "gone"), self.rows())  # looked up, and really gone
+
     def test_a_shrunken_catalogue_saves_nothing(self):
         listings = [item(f"S{i}", 10) for i in range(10)]
         self.run_day(listings)
@@ -150,6 +157,42 @@ class Main(unittest.TestCase):
             fetch = self.run_day(listings[:7])
         fetch.assert_not_called()
         self.assertEqual(sum(r[2] == "gone" for r in self.rows()), 3)
+
+
+class FetchHandles(unittest.TestCase):
+    def setUp(self):
+        self.sleep = mock.patch.object(scrape.time, "sleep").start()
+        self.addCleanup(mock.patch.stopall)
+
+    def fetch(self, answers):
+        """fetch_handles with each handle's look-up answering from `answers` (an exception is raised)."""
+        def fake(url, what, missing_ok=False, attempts=5):
+            answer = answers[url.rsplit("/", 1)[-1].removesuffix(".json")]
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        with mock.patch.object(scrape, "fetch_json", side_effect=fake) as f:
+            return scrape.fetch_handles(list(answers)), f
+
+    def test_a_failed_look_up_is_left_unchecked_not_fatal(self):
+        (found, unchecked), _ = self.fetch({"a": {"product": item("A", 10)}, "b": scrape.FetchError("403"),
+                                            "c": None})
+        self.assertEqual([p["handle"] for p in found], ["a"])
+        self.assertEqual(unchecked, ["b"])
+
+    def test_stops_looking_once_the_store_keeps_refusing(self):
+        answers = {f"h{i}": scrape.FetchError("503") for i in range(scrape.RECHECK_GIVE_UP + 3)}
+        (found, unchecked), f = self.fetch(answers)
+        self.assertEqual(f.call_count, scrape.RECHECK_GIVE_UP)
+        self.assertEqual(unchecked, list(answers))
+
+    def test_fetch_json_raises_after_its_attempts(self):
+        err = scrape.urllib.error.URLError("refused")
+        with mock.patch.object(scrape.urllib.request, "urlopen", side_effect=err) as op, \
+                self.assertRaises(scrape.FetchError):
+            scrape.fetch_json("https://x.test/a.json", "a", attempts=2)
+        self.assertEqual(op.call_count, 2)
+        self.assertEqual(self.sleep.call_count, 1)  # no wait after the last attempt
 
 
 if __name__ == "__main__":
