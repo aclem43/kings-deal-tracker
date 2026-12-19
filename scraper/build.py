@@ -34,6 +34,8 @@ from collections import defaultdict
 from email.utils import format_datetime
 from xml.sax.saxutils import escape
 
+import infer
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
 WEB = ROOT / "web" / "dist"
@@ -50,6 +52,7 @@ SITE_URL = "https://aclem43.github.io/kings-deal-tracker/"  # links in the feeds
 PAGES = "p"                # folder of the static product pages
 FAVICON = "data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Cpath d=%27M2 2h28v20l-8 8H2z%27 fill=%27%23f4c300%27/%3E%3Cpath d=%27M30 22h-8v8%27 fill=%27none%27 stroke=%27%2313110f%27 stroke-width=%272%27/%3E%3Cpath d=%27M7 10l6 6 4-4 7 7%27 fill=%27none%27 stroke=%27%2313110f%27 stroke-width=%273%27/%3E%3C/svg%3E"  # same as web/index.html
 AEST = dt.timezone(dt.timedelta(hours=10))
+SHOPIFY_SINCE = "2026-12-10"  # listings first seen since have no categories recorded (see infer.py)
 
 
 def short(name):
@@ -220,10 +223,12 @@ def events(cuts, back):
 
 
 def build(meta, hist, today):
-    bundles = {s: m for s, m in meta.items() if m.get("parts") and hist.live(s)}
+    # A bundle with no known contents (infer.py couldn't work them out) is still a bundle,
+    # never a product; it just has no parts to compare with.
+    bundles = {s: m for s, m in meta.items() if infer.is_bundle(m, s) and hist.live(s)}
     bundles_with = defaultdict(list)  # component sku -> bundle skus that contain it
     for b, m in bundles.items():
-        for part, _qty in m["parts"]:
+        for part, _qty in m.get("parts", []):
             bundles_with[part].append(b)
 
     def base_fields(sku):
@@ -233,7 +238,7 @@ def build(meta, hist, today):
 
     products, drops = [], []
     for sku, m in meta.items():
-        if m.get("parts") or not hist.live(sku):
+        if infer.is_bundle(m, sku) or not hist.live(sku):
             continue
         own_date, own_price, own_stock = hist.current(sku)
         series = effective_series(hist, sku, bundles_with)
@@ -276,7 +281,7 @@ def build(meta, hist, today):
         # Buying the parts separately is only a real alternative if every part is in stock
         # on its own today. Otherwise there is no parts price to compare with.
         parts_sum, missing = 0.0, 0
-        for part, qty in m["parts"]:
+        for part, qty in m.get("parts", []):
             cur = hist.current(part)
             if cur and cur[2] == "1":
                 parts_sum += qty * cur[1]
@@ -291,8 +296,8 @@ def build(meta, hist, today):
             "ps": round(parts_sum, 2),
             "pm": missing,  # parts that can't be bought on their own today
             "sv": round((parts_sum - price) / parts_sum, 4) if parts_sum else 0,
-            "k": [s for s, _ in m["parts"]],
-            "kq": [q for _, q in m["parts"]],  # how many of each part, in step with "k"
+            "k": [s for s, _ in m.get("parts", [])],
+            "kq": [q for _, q in m.get("parts", [])],  # how many of each part, in step with "k"
         })
         own = [(d, p, st, sku) for d, p, st in hist.points[sku]]
         rec.update(price_stats(hist.points[sku], today))
@@ -635,6 +640,7 @@ def main():
     today = now.date()
     meta = json.loads((DATA / "products.json").read_text())
     hist = History(DATA / "changes.csv")
+    meta = infer.fill_gaps(meta, lambda s: (hist.current(s) or (None, None))[1], SHOPIFY_SINCE)
     products, bundles, cuts = build(meta, hist, today)
     drops = price_drops(cuts, today)
     tracked_since = min((pts[0][0] for pts in hist.points.values()), default=today)

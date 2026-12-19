@@ -151,7 +151,13 @@ export function productBadges(p: Product): BadgeInfo[] {
 
 export function bundleBadges(p: Bundle): BadgeInfo[] {
   const out = historyBadges(p);
-  if (p.ps) {
+  if (!p.k.length) {
+    out.push({
+      text: "Contents unknown",
+      tone: "warn",
+      hint: "The store no longer lists what's in its bundles, and this one's contents couldn't be worked out from its name",
+    });
+  } else if (p.ps) {
     const hint = `Compared with buying each part on its own today, ${money(p.ps)}`;
     if (p.sv < -0.005) out.unshift({ text: `${money(p.p - p.ps)} more than parts`, tone: "bad", hint });
     else if (p.sv > 0.005) out.unshift({ text: `${pct(p.sv)} off the parts`, tone: "good", hint });

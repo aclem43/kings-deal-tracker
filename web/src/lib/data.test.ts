@@ -28,6 +28,11 @@ describe("badges", () => {
     const priced = bundle("B", 80, [["A", 1]], 1, { ps: 100, sv: 0.2 });
     expect(texts(bundleBadges(priced))).toContain("20% off the parts");
   });
+
+  it("says when a bundle's contents are unknown", () => {
+    expect(texts(bundleBadges(bundle("B", 100, [], 1)))).toContain("Contents unknown");
+    expect(texts(bundleBadges(bundle("B", 100, [["A", 1]], 1)))).not.toContain("Contents unknown");
+  });
 });
 
 describe("how often today's price comes up", () => {
