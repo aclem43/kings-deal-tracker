@@ -14,12 +14,12 @@ uses only Python's standard library, and the frontend is a small Vue app built w
 | `scraper/build.py` | Replays the change log into per-product stats (current, low, high, 90-day median "usual" price, recent drop) and writes `_site/data.json` (today's state and the last 90 days of history, all the cards need), `_site/history.json` (the whole history, fetched only by the price history page and the shopping list) `_site/feed.xml` (RSS of real price cuts in the last 14 days) `_site/feed/<SKU>.xml` (each item's own price cuts and restocks), and `_site/p/<slug>/` (a plain HTML page per product, with its price, history chart and cheapest bundles, so search engines can index it without running JavaScript), `_site/p/` (every product by department), `sitemap.xml` and `robots.txt`. Copies in the built frontend from `web/dist/`. |
 | `web/` | The frontend: Vue 3 + Vite + Tailwind CSS + [shadcn-vue](https://www.shadcn-vue.com/) components (in `web/src/components/ui/`; add more with `npx shadcn-vue add <name>`). Search, department and category filters, deal sorting, sparklines, watch list. Filters are kept in the URL, so they can be shared. |
 | `.github/workflows/ci.yml` | Tests (`scraper/tests/`, Vitest in `web/`) and a full build on pull requests and code pushes. Never deploys. |
-| `.github/workflows/update.yml` | Daily at about 5:20am AEST: scrape, commit data, build the frontend and site, deploy to Pages. Changes to `web/` redeploy without scraping. |
+| `.github/workflows/update.yml` | Daily at about 1am AEST (GitHub often starts it hours late), with a backup run at about 7am that scrapes only if `data/last_scrape.txt` shows today isn't recorded yet: scrape, commit data, build the frontend and site, deploy to Pages. A failed scrape still deploys the existing data, then fails the run. Changes to `web/`, `scraper/build.py` or `scraper/infer.py` redeploy without scraping. |
 
 ### Bundles
 
-Most of the catalogue (~4,550 of ~5,090 listings) is fixed-price bundles built
-from about 470 real products, and a bundle is often cheaper than one of its parts
+Most of the catalogue (~4,400 of ~4,900 listings) is fixed-price bundles built
+from about 510 real products, and a bundle is often cheaper than one of its parts
 bought alone. So the site is organised around real products:
 
 - **Products view:** each product's price is its *effective price*, the cheapest
