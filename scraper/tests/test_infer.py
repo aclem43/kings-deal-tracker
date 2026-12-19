@@ -112,5 +112,17 @@ class BuildKeepsBundlesOutOfProducts(unittest.TestCase):
         self.assertEqual([(b["s"], b["k"]) for b in bundles], [("SC-CO-CHAIR-ESKY", [])])
 
 
+class Summary(unittest.TestCase):
+    def test_counts_what_was_filled_in(self):
+        recorded = {"P": {"depts": []}, "B1": {"parts": [["P", 1]], "depts": ["Camping"]},
+                    "B2": {"depts": []}, "B3": {"depts": []}}
+        products = [{"s": "P", "d": ["Camping"]}]
+        bundles = [{"s": "B1", "k": ["P"], "d": ["Camping"]}, {"s": "B2", "k": ["P"], "d": ["Camping"]},
+                   {"s": "B3", "k": [], "d": []}]
+        self.assertEqual(build.inference_summary(recorded, products, bundles),
+                         "inferred: contents for 1 bundles, 1 bundles with contents unknown, "
+                         "categories for 2 listings")
+
+
 if __name__ == "__main__":
     unittest.main()

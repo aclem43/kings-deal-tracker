@@ -635,12 +635,23 @@ def write_pages(products, meta, today):
     (OUT / "robots.txt").write_text(f"User-agent: *\nAllow: /\n\nSitemap: {SITE_URL}sitemap.xml\n")
 
 
+def inference_summary(recorded, products, bundles):
+    """One line on what infer.py filled in among the listed items, so a rise in bundles it
+    can't read shows in the build log."""
+    inferred = sum(1 for b in bundles if b["k"] and not recorded[b["s"]].get("parts"))
+    unknown = sum(1 for b in bundles if not b["k"])
+    placed = sum(1 for r in products + bundles
+                 if r["d"] and not recorded[r["s"]].get("depts") and not recorded[r["s"]].get("subs"))
+    return (f"inferred: contents for {inferred} bundles, {unknown} bundles with contents unknown, "
+            f"categories for {placed} listings")
+
+
 def main():
     now = dt.datetime.now(AEST)
     today = now.date()
-    meta = json.loads((DATA / "products.json").read_text())
+    recorded = json.loads((DATA / "products.json").read_text())
     hist = History(DATA / "changes.csv")
-    meta = infer.fill_gaps(meta, lambda s: (hist.current(s) or (None, None))[1], SHOPIFY_SINCE)
+    meta = infer.fill_gaps(recorded, lambda s: (hist.current(s) or (None, None))[1], SHOPIFY_SINCE)
     products, bundles, cuts = build(meta, hist, today)
     drops = price_drops(cuts, today)
     tracked_since = min((pts[0][0] for pts in hist.points.values()), default=today)
@@ -681,6 +692,7 @@ def main():
     cheaper = sum(1 for p in products if p["via"])
     print(f"built {len(products)} products ({cheaper} cheapest in a bundle), {len(bundles)} bundles, "
           f"{len(drops)} recent drops -> {OUT}")
+    print(inference_summary(recorded, products, bundles))
 
 
 if __name__ == "__main__":
