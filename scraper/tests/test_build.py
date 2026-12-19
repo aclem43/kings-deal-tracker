@@ -192,6 +192,13 @@ class Pages(unittest.TestCase):
         self.assertIn('"@type": "BreadcrumbList"', page)
         self.assertNotIn("<Deluxe>", page)
 
+    def test_chart_time_axis_runs_to_today(self):
+        # $100 for 10 days, then $80 for the 30 days since: the drop sits a quarter of the way along.
+        svg = build.history_svg([[day(0).isoformat(), 100.0], [day(10).isoformat(), 80.0]], day(40))
+        path = svg.split(' d="')[1].split('"')[0]
+        self.assertEqual(path, "M8.0,8.0H154.0V132.0H592.0")
+        self.assertIn(f"on {day(40):%-d %b %Y}", svg)
+
     def test_writes_pages_sitemap_and_robots(self):
         products, _ = self.products()
         out = pathlib.Path(tempfile.mkdtemp())

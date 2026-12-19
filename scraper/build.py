@@ -409,14 +409,16 @@ def money(x):
     return f"${x:,.2f}"
 
 
-def history_svg(h):
-    """A step line of [[iso date, price], ...], as inline SVG (no JavaScript)."""
+def history_svg(h, today):
+    """A step line of [[iso date, price], ...] running to `today`, as inline SVG (no JavaScript).
+    The time axis ends today, so a price that has held since its last change keeps its width."""
     if len(h) < 2:
         return ""
     days = [dt.date.fromisoformat(d) for d, _ in h]
     prices = [p for _, p in h]
     lo, hi = min(prices), max(prices)
-    span_d = max((days[-1] - days[0]).days, 1)
+    end = max(today, days[-1])
+    span_d = max((end - days[0]).days, 1)
     span_p = (hi - lo) or 1
     w, ht, pad = 600, 140, 8
 
@@ -429,8 +431,8 @@ def history_svg(h):
     path = [f"M{x(days[0])},{y(prices[0])}"]
     for d, p in zip(days[1:], prices[1:]):
         path.append(f"H{x(d)}V{y(p)}")
-    path.append(f"H{w - pad}")
-    label = f"Price from {money(prices[0])} on {days[0]:%-d %b %Y} to {money(prices[-1])} on {days[-1]:%-d %b %Y}"
+    path.append(f"H{x(end)}")
+    label = f"Price from {money(prices[0])} on {days[0]:%-d %b %Y} to {money(prices[-1])} on {end:%-d %b %Y}"
     return (f'<svg class="chart" viewBox="0 0 {w} {ht}" role="img" aria-label="{html.escape(label)}">'
             f'<path d="{"".join(path)}" fill="none" stroke="currentColor" stroke-width="2.5" '
             f'vector-effect="non-scaling-stroke"/></svg>')
@@ -544,7 +546,7 @@ def product_page(rec, names, today):
     dl = "".join(f"<dt>{e(k)}</dt><dd>{e(v)}</dd>" for k, v in stats)
 
     first = rec["h"][0][0] if rec["h"] else today.isoformat()
-    chart = history_svg(rec["h"])
+    chart = history_svg(rec["h"], today)
     chart_html = (f'<h2>Price history</h2>{chart}<p class="note">Cheapest in-stock price each day since '
                   f'{dt.date.fromisoformat(first):%-d %b %Y}, alone or in a bundle.</p>') if chart else ""
 
