@@ -154,6 +154,59 @@ class Feeds(unittest.TestCase):
         self.assertIn("<title>T &lt;1&gt;</title>", xml)
         self.assertEqual(xml.count("<item>"), 1)
 
+    def test_product_feed_links_to_its_page(self):
+        self.assertEqual(build.item_link({"s": "A", "via": "", "pg": "a-thing", "u": "u"}),
+                         build.SITE_URL + "p/a-thing/")
+        self.assertTrue(build.item_link({"s": "B", "u": "u"}).endswith("#view=bundles&q=B"))
+
+
+class Pages(unittest.TestCase):
+    META = {
+        "A": {"name": "Swag <Deluxe> | 12V", "url": "https://store.test/products/kings-swag", "depts": ["Camping"],
+              "subs": ["Swags"], "first_seen": "2026-01-01"},
+        "C": {"name": "Pillow", "url": "https://store.test/products/pillow", "first_seen": "2026-01-01"},
+        "B": {"name": "Swag + Pillow", "url": "https://store.test/products/swag-pillow", "parts": [["A", 1], ["C", 1]],
+              "first_seen": "2026-01-01"},
+    }
+
+    def products(self):
+        h = history([(0, "A", 120, "1"), (0, "C", 20, "1"), (0, "B", 100, "1"), (20, "B", 90, "1")])
+        products, _, _ = build.build(self.META, h, day(30))
+        build.assign_slugs(products)
+        return {p["s"]: p for p in products}, h
+
+    def test_slug_is_the_store_handle_unless_taken(self):
+        recs = [{"s": "X_1", "u": "https://s.test/products/Same"}, {"s": "X_2", "u": "https://s.test/products/same"},
+                {"s": "Y.3", "u": ""}]
+        build.assign_slugs(recs)
+        self.assertEqual([r["pg"] for r in recs], ["same", "same-x-2", "y-3"])
+
+    def test_page_has_its_content_without_javascript(self):
+        products, _ = self.products()
+        page = build.product_page(products["A"], {s: build.short(m["name"]) for s, m in self.META.items()}, day(30))
+        self.assertIn("<title>Swag &lt;Deluxe&gt; price history: $90.00 | Kings Deal Tracker</title>", page)
+        self.assertIn(f'<link rel="canonical" href="{build.SITE_URL}p/kings-swag/">', page)
+        self.assertIn("inside the <a", page)
+        self.assertIn("Swag + Pillow</a> bundle, which also includes Pillow", page)
+        self.assertIn("<svg", page)  # the history chart
+        self.assertIn('"@type": "BreadcrumbList"', page)
+        self.assertNotIn("<Deluxe>", page)
+
+    def test_writes_pages_sitemap_and_robots(self):
+        products, _ = self.products()
+        out = pathlib.Path(tempfile.mkdtemp())
+        old, build.OUT = build.OUT, out
+        try:
+            build.write_pages(list(products.values()), self.META, day(30))
+        finally:
+            build.OUT = old
+        self.assertTrue((out / "p" / "kings-swag" / "index.html").exists())
+        self.assertIn('href="kings-swag/"', (out / "p" / "index.html").read_text())
+        sitemap = (out / "sitemap.xml").read_text()
+        self.assertEqual(sitemap.count("<url>"), 2 + len(products))
+        self.assertIn(f"<loc>{build.SITE_URL}p/kings-swag/</loc><lastmod>{day(20).isoformat()}</lastmod>", sitemap)
+        self.assertIn(f"Sitemap: {build.SITE_URL}sitemap.xml", (out / "robots.txt").read_text())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -486,6 +486,7 @@ function skipToResults() {
           before buying.
         </p>
         <p class="mt-2">
+          <a href="p/" class="text-bar-ink underline">All products</a> ·
           <a href="feed.xml" class="text-bar-ink underline">RSS feed of price drops</a> ·
           <a :href="REPO" target="_blank" rel="noopener" class="text-bar-ink underline">Source on GitHub</a>
         </p>

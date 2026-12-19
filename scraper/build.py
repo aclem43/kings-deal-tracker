@@ -15,11 +15,18 @@ Outputs:
                                          every listing's own price/stock change points;
                                          fetched only by the history page and shopping list)
   _site/feed.xml                         (RSS of recent effective-price drops)
+  _site/feed/<sku>.xml                   (each item's own price cuts and restocks)
+  _site/p/<slug>/index.html              (a static page per product, readable without
+                                         JavaScript, so search engines can index it)
+  _site/p/index.html                     (every product by department, linking to those pages)
+  _site/sitemap.xml, robots.txt
 """
 import csv
 import datetime as dt
+import html
 import json
 import pathlib
+import re
 import shutil
 import statistics
 from bisect import bisect_right
@@ -39,7 +46,9 @@ FEED_DAYS = 14
 FEED_LIMIT = 200
 ITEM_FEED_LIMIT = 30       # entries in each item's own alert feed (feed/<sku>.xml)
 RECENT_DAYS = 90           # history kept in data.json for the card sparklines
-SITE_URL = "https://aclem43.github.io/kings-deal-tracker/"  # used for links in the RSS feed
+SITE_URL = "https://aclem43.github.io/kings-deal-tracker/"  # links in the feeds, canonical URLs, sitemap
+PAGES = "p"                # folder of the static product pages
+FAVICON = "data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Cpath d=%27M2 2h28v20l-8 8H2z%27 fill=%27%23f4c300%27/%3E%3Cpath d=%27M30 22h-8v8%27 fill=%27none%27 stroke=%27%2313110f%27 stroke-width=%272%27/%3E%3Cpath d=%27M7 10l6 6 4-4 7 7%27 fill=%27none%27 stroke=%27%2313110f%27 stroke-width=%273%27/%3E%3C/svg%3E"  # same as web/index.html
 AEST = dt.timezone(dt.timedelta(hours=10))
 
 
@@ -305,6 +314,8 @@ def item_link(rec):
     """The item's own page on this site (the store's page if SITE_URL isn't set)."""
     if not SITE_URL:
         return rec["u"]
+    if rec.get("pg"):
+        return f"{SITE_URL}{PAGES}/{rec['pg']}/"
     return SITE_URL + ("#q=" if "via" in rec else "#view=bundles&q=") + rec["s"]
 
 
@@ -369,6 +380,256 @@ def write_item_feeds(recs, now):
             f"Price cuts and returns to stock for {rec['n']}, from Kings Deal Tracker (unofficial).", now, entries))
 
 
+# ---------- static pages (for search engines and link previews) ----------
+
+def slugify(text):
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+
+def assign_slugs(products):
+    """Give each product `pg`, the folder of its page: the store's URL handle, which is
+    readable and stays put, falling back to the SKU if the handle is missing or taken."""
+    taken = set()
+    for rec in products:
+        slug = slugify(rec["u"].rstrip("/").rsplit("/", 1)[-1]) if rec.get("u") else ""
+        if not slug or slug in taken:
+            slug = "-".join(x for x in (slug, slugify(rec["s"])) if x)
+        while slug in taken:
+            slug += "-x"
+        taken.add(slug)
+        rec["pg"] = slug
+
+
+def money(x):
+    return f"${x:,.2f}"
+
+
+def history_svg(h):
+    """A step line of [[iso date, price], ...], as inline SVG (no JavaScript)."""
+    if len(h) < 2:
+        return ""
+    days = [dt.date.fromisoformat(d) for d, _ in h]
+    prices = [p for _, p in h]
+    lo, hi = min(prices), max(prices)
+    span_d = max((days[-1] - days[0]).days, 1)
+    span_p = (hi - lo) or 1
+    w, ht, pad = 600, 140, 8
+
+    def x(d):
+        return round(pad + (d - days[0]).days / span_d * (w - 2 * pad), 1)
+
+    def y(p):
+        return round(ht - pad - (p - lo) / span_p * (ht - 2 * pad), 1)
+
+    path = [f"M{x(days[0])},{y(prices[0])}"]
+    for d, p in zip(days[1:], prices[1:]):
+        path.append(f"H{x(d)}V{y(p)}")
+    path.append(f"H{w - pad}")
+    label = f"Price from {money(prices[0])} on {days[0]:%-d %b %Y} to {money(prices[-1])} on {days[-1]:%-d %b %Y}"
+    return (f'<svg class="chart" viewBox="0 0 {w} {ht}" role="img" aria-label="{html.escape(label)}">'
+            f'<path d="{"".join(path)}" fill="none" stroke="currentColor" stroke-width="2.5" '
+            f'vector-effect="non-scaling-stroke"/></svg>')
+
+
+PAGE_CSS = """
+:root{color-scheme:light dark;--bg:oklch(0.984 0.004 90);--ink:oklch(0.18 0.005 60);--muted:oklch(0.43 0.025 65);
+--rule:oklch(0.86 0.015 80);--bar:oklch(0.17 0.005 60);--bar-ink:oklch(0.975 0.006 90);--hivis:oklch(0.837 0.171 90.3);
+--good:oklch(0.47 0.13 150);--bad:oklch(0.52 0.19 28)}
+@media (prefers-color-scheme:dark){:root{--bg:oklch(0.255 0.012 68);--ink:oklch(0.95 0.008 85);
+--muted:oklch(0.77 0.02 78);--rule:oklch(0.4 0.012 68);--bar:oklch(0.13 0.008 65);--good:oklch(0.75 0.13 150);--bad:oklch(0.72 0.16 28)}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+a{color:inherit}.bar{background:var(--bar);color:var(--bar-ink);padding:.75rem 1rem}
+.bar a{text-decoration:none;font-weight:700}.bar .brand{background:var(--hivis);color:oklch(0.18 0.01 70);padding:.1rem .4rem}
+.bar span{opacity:.6;margin:0 .5rem}main,footer>div{max-width:52rem;margin:0 auto;padding:1.25rem 1rem}
+.crumbs{font-size:.875rem;color:var(--muted)}.crumbs a{color:var(--muted)}
+.top{display:flex;gap:1.25rem;flex-wrap:wrap;align-items:flex-start}
+.top img{background:#fff;width:10rem;height:10rem;object-fit:contain;border:1px solid var(--rule)}
+.top>div{flex:1;min-width:16rem}h1{font-size:1.5rem;line-height:1.2;margin:.25rem 0 .5rem}
+.full{color:var(--muted);font-size:.875rem;margin:0 0 .75rem}.price{font-size:2rem;font-weight:800;margin:0}
+.ok{color:var(--good)}.no{color:var(--bad)}dl{display:grid;grid-template-columns:max-content 1fr;gap:.25rem 1rem;margin:1rem 0}
+dt{color:var(--muted)}dd{margin:0;font-variant-numeric:tabular-nums}h2{font-size:1.125rem;margin:1.75rem 0 .5rem}
+.chart{width:100%;height:auto;color:var(--ink);border-bottom:1px solid var(--rule)}
+.note{color:var(--muted);font-size:.875rem}ul.b{padding:0;list-style:none}ul.b li{border-top:1px solid var(--rule);padding:.6rem 0}
+.actions a{display:inline-block;margin:.25rem .75rem .25rem 0;font-weight:600}
+.cols{columns:18rem}.cols li{break-inside:avoid;margin:.2rem 0}.cols .p{color:var(--muted);font-variant-numeric:tabular-nums}
+footer{background:var(--bar);color:oklch(0.78 0.015 80);font-size:.875rem;margin-top:2rem}
+"""
+
+
+def page_html(title, description, path, body, image="", ld=None, root="../../"):
+    """A whole static page. `path` is its URL path under SITE_URL, for the canonical link."""
+    url = SITE_URL + path
+    e = html.escape
+    head = [
+        '<!doctype html>\n<html lang="en-AU">\n<head>\n<meta charset="utf-8">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1">',
+        '<meta name="theme-color" content="#110f0d">',
+        f"<title>{e(title)}</title>",
+        f'<meta name="description" content="{e(description)}">',
+        f'<link rel="canonical" href="{e(url)}">',
+        '<meta property="og:type" content="website">',
+        '<meta property="og:site_name" content="Kings Deal Tracker">',
+        f'<meta property="og:title" content="{e(title)}">',
+        f'<meta property="og:description" content="{e(description)}">',
+        f'<meta property="og:url" content="{e(url)}">',
+    ]
+    if image:
+        head += [f'<meta property="og:image" content="{e(image)}">', '<meta name="twitter:card" content="summary">']
+    head.append(f'<link rel="icon" href="{FAVICON}">')
+    if ld:
+        head.append('<script type="application/ld+json">'
+                    + json.dumps(ld, ensure_ascii=False).replace("</", "<\\/") + "</script>")
+    head.append(f'<link rel="stylesheet" href="{root}{PAGES}/page.css">\n</head>\n<body>')
+    bar = (f'<header class="bar"><a class="brand" href="{root}">Kings Deal Tracker</a><span>/</span>'
+           f'<a href="{root}{PAGES}/">All products</a></header>')
+    foot = ('<footer><div>Unofficial and not affiliated with 4WD Supacentre. Prices are collected once a day '
+            'from the public catalogue, and the usual price is the median over the last 90 days. Always check '
+            'the price on <a href="https://www.4wdsupacentre.com.au/">4wdsupacentre.com.au</a> before buying.'
+            '</div></footer>')
+    return "\n".join(head) + "\n" + bar + "\n<main>\n" + body + "\n</main>\n" + foot + "\n</body>\n</html>\n"
+
+
+def breadcrumbs(rec, root):
+    """Breadcrumb HTML and its schema.org list: All products > department > category."""
+    trail = [("All products", f"{root}{PAGES}/", f"{SITE_URL}{PAGES}/")]
+    if rec.get("d"):
+        anchor = "d-" + slugify(rec["d"][0])
+        trail.append((rec["d"][0], f"{root}{PAGES}/#{anchor}", f"{SITE_URL}{PAGES}/#{anchor}"))
+    links = " › ".join(f'<a href="{html.escape(h)}">{html.escape(n)}</a>' for n, h, _ in trail)
+    if rec.get("c"):
+        links += f" › {html.escape(rec['c'][0])}"
+    ld = {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [
+        {"@type": "ListItem", "position": i + 1, "name": n, "item": u} for i, (n, _, u) in enumerate(trail)]}
+    return f'<nav class="crumbs" aria-label="Breadcrumb">{links}</nav>', ld
+
+
+def product_page(rec, names, today):
+    """The static page for one product record (as build() makes it, with its whole history)."""
+    e = html.escape
+    root = "../../"
+    name = short(rec["n"])
+    in_stock = rec["st"] == 1
+    price = money(rec["p"])
+    if rec["via"]:
+        how = f"inside the {names.get(rec['via'], rec['via'])} bundle"
+    else:
+        how = "on its own"
+
+    if not in_stock:
+        how_html = f'<p class="no">Out of stock everywhere today. Last listed price on its own: {money(rec["sp"])}.</p>'
+    elif rec["via"]:
+        bundle = next((o for o in rec["b"] if o["s"] == rec["via"]), None)
+        extras = f", which also includes {e(', '.join(bundle['x']))}" if bundle and bundle["x"] else ""
+        href = bundle["u"] if bundle else rec["u"]
+        alone = (f" On its own it costs {money(rec['sp'])}" + ("" if rec["sst"] else " (out of stock)") + ".")
+        how_html = (f'<p>The cheapest way to get it today is inside the '
+                    f'<a href="{e(href)}" rel="noopener">{e(names.get(rec["via"], rec["via"]))}</a> bundle{extras}.'
+                    f'{alone}</p>')
+    else:
+        how_html = "<p>The cheapest way to get it today is on its own.</p>"
+
+    stats = [("Lowest seen", money(rec["lo"])), ("Highest seen", money(rec["hi"]))]
+    stats.append(("Usual price", money(rec["ty"]) + " (median, last 90 days)" if rec["ty"] is not None
+                  else f"Not enough history yet (needs {MIN_DAYS_FOR_TYPICAL} days)"))
+    if rec["pv"] is not None:
+        stats.append(("Last price cut", f"from {money(rec['pv'])} on {dt.date.fromisoformat(rec['pd']):%-d %b %Y}"))
+    if rec["pb"]:
+        n, of = rec["pb"]
+        stats.append(("How often", f"This price or less on {n} of {of} days in stock"))
+    dl = "".join(f"<dt>{e(k)}</dt><dd>{e(v)}</dd>" for k, v in stats)
+
+    first = rec["h"][0][0] if rec["h"] else today.isoformat()
+    chart = history_svg(rec["h"])
+    chart_html = (f'<h2>Price history</h2>{chart}<p class="note">Cheapest in-stock price each day since '
+                  f'{dt.date.fromisoformat(first):%-d %b %Y}, alone or in a bundle.</p>') if chart else ""
+
+    bundles_html = ""
+    if rec["b"]:
+        items = []
+        for o in rec["b"]:
+            qty = f' <span class="note">(comes with {o["q"]})</span>' if o["q"] > 1 else ""
+            extras = f'<br><span class="note">Also includes {e(", ".join(o["x"]))}</span>' if o["x"] else ""
+            stock = "" if o["st"] else ' <span class="no">(out of stock)</span>'
+            items.append(f'<li><a href="{e(o["u"])}" rel="noopener">{e(names.get(o["s"], o["s"]))}</a>: '
+                         f'<strong>{money(o["p"])}</strong>{qty}{stock}{extras}</li>')
+        more = (f'<p><a href="{root}#q={e(rec["s"])}">All {rec["nb"]} bundles with it in the tracker</a></p>'
+                if rec["nb"] > len(rec["b"]) else "")
+        bundles_html = f'<h2>Cheapest bundles that include it</h2><ul class="b">{"".join(items)}</ul>{more}'
+
+    crumbs, crumbs_ld = breadcrumbs(rec, root)
+    img = f'<img src="{e(rec["i"])}" alt="" width="160" height="160">' if rec.get("i") else ""
+    stock_html = '<span class="ok">In stock</span>' if in_stock else '<span class="no">Out of stock</span>'
+    full = f'<p class="full">{e(rec["n"])}</p>' if rec["n"] != name else ""
+    body = f"""{crumbs}
+<div class="top">{img}<div>
+<h1>{e(name)} price history</h1>{full}
+<p class="price">{price}</p>
+<p>{stock_html} · today, {today:%-d %b %Y}</p>
+</div></div>
+{how_html}
+<dl>{dl}</dl>
+{chart_html}
+{bundles_html}
+<p class="actions"><a href="{e(rec['u'])}" rel="noopener">See it at 4wdsupacentre.com.au</a>
+<a href="{root}#q={e(rec['s'])}">Open in the tracker</a>
+<a href="{root}feed/{e(rec['s'])}.xml">RSS: price cuts and restocks</a></p>
+<p class="note">SKU {e(rec['s'])}</p>"""
+
+    if in_stock:
+        desc = f"{name}: {price} today, cheapest {how}. Lowest seen {money(rec['lo'])}"
+        desc += f", usual {money(rec['ty'])}." if rec["ty"] is not None else "."
+    else:
+        desc = f"{name}: out of stock today. Lowest seen {money(rec['lo'])}."
+    desc += " Daily price history from 4WD Supacentre, bundles included."
+    title = f"{name} price history: {price} | Kings Deal Tracker"
+    return page_html(title, desc, f"{PAGES}/{rec['pg']}/", body, rec.get("i", ""), crumbs_ld, root)
+
+
+def index_page(products, today):
+    """p/index.html: every product by department, so each page is one link from somewhere."""
+    e = html.escape
+    by_dept = defaultdict(list)
+    for rec in products:
+        by_dept[rec["d"][0] if rec.get("d") else "Other"].append(rec)
+    order = sorted(by_dept, key=lambda d: (d == "Other", -len(by_dept[d]), d))
+    toc = " · ".join(f'<a href="#d-{slugify(d)}">{e(d)}</a>' for d in order)
+    sections = []
+    for d in order:
+        items = []
+        for rec in sorted(by_dept[d], key=lambda r: short(r["n"]).lower()):
+            p = money(rec["p"]) if rec["st"] else "out of stock"
+            items.append(f'<li><a href="{e(rec["pg"])}/">{e(short(rec["n"]))}</a> <span class="p">{p}</span></li>')
+        sections.append(f'<h2 id="d-{slugify(d)}">{e(d)} ({len(items)})</h2><ul class="cols">{"".join(items)}</ul>')
+    body = (f"<h1>Every 4WD Supacentre product, with today's price</h1>"
+            f'<p class="note">{len(products)} products, updated {today:%-d %b %Y}. Each price is the cheapest '
+            f'in-stock way to get it, on its own or inside a bundle.</p><p>{toc}</p>' + "".join(sections))
+    return page_html("All 4WD Supacentre / Adventure Kings products and prices | Kings Deal Tracker",
+                     f"Today's cheapest price for all {len(products)} 4WD Supacentre / Adventure Kings products, "
+                     "bundles included, with each one's daily price history.",
+                     f"{PAGES}/", body, root="../")
+
+
+def write_pages(products, meta, today):
+    """The product pages, their index, sitemap.xml and robots.txt. Needs each product's
+    whole history in `h`, so it runs before data.json trims it."""
+    names = {s: short(m["name"]) for s, m in meta.items()}
+    folder = OUT / PAGES
+    for rec in products:
+        (folder / rec["pg"]).mkdir(parents=True)
+        (folder / rec["pg"] / "index.html").write_text(product_page(rec, names, today))
+    (folder / "index.html").write_text(index_page(products, today))
+    (folder / "page.css").write_text(PAGE_CSS.strip() + "\n")
+
+    urls = [(SITE_URL, today.isoformat()), (f"{SITE_URL}{PAGES}/", today.isoformat())]
+    urls += [(f"{SITE_URL}{PAGES}/{r['pg']}/", r["h"][-1][0] if r["h"] else today.isoformat()) for r in products]
+    (OUT / "sitemap.xml").write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        + "".join(f"<url><loc>{escape(u)}</loc><lastmod>{d}</lastmod></url>\n" for u, d in urls)
+        + "</urlset>\n")
+    (OUT / "robots.txt").write_text(f"User-agent: *\nAllow: /\n\nSitemap: {SITE_URL}sitemap.xml\n")
+
+
 def main():
     now = dt.datetime.now(AEST)
     today = now.date()
@@ -384,12 +645,16 @@ def main():
         shutil.rmtree(OUT)
     shutil.copytree(WEB, OUT)
     (OUT / ".nojekyll").write_text("")
+    assign_slugs(products)
     write_item_feeds(products + bundles, now)  # takes each record's alert events out ("_ev")
+    write_pages(products, meta, today)
+    write_feed(drops, now)  # links to the pages, so before their slugs are taken out
     # The whole history goes to history.json; data.json keeps what every card needs.
     # A bundle's whole history is its own change points, so only products ship `h` there.
     start = today - dt.timedelta(days=RECENT_DAYS - 1)
     history = {"h": {}, "o": {}}
     for rec in products + bundles:
+        rec.pop("pg", None)
         history["o"][rec["s"]] = rec.pop("o")
         if "via" in rec:
             history["h"][rec["s"]] = rec["h"]
@@ -407,7 +672,6 @@ def main():
     }
     (OUT / "data.json").write_text(json.dumps(payload, separators=(",", ":"), ensure_ascii=False))
     (OUT / "history.json").write_text(json.dumps(history, separators=(",", ":"), ensure_ascii=False))
-    write_feed(drops, now)
     cheaper = sum(1 for p in products if p["via"])
     print(f"built {len(products)} products ({cheaper} cheapest in a bundle), {len(bundles)} bundles, "
           f"{len(drops)} recent drops -> {OUT}")
