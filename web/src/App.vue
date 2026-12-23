@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { useColorMode, useEventListener, useIntersectionObserver } from "@vueuse/core";
-import { ArrowDownUp, ArrowLeft, Moon, PackageSearch, RotateCw, Rss, Sun, SunMoon, Target, X } from "@lucide/vue";
+import { ArrowDownUp, ArrowLeft, Moon, PackageSearch, RotateCw, Rss, Sun, SunMoon, Target, TriangleAlert, X } from "@lucide/vue";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -19,6 +19,7 @@ import { queryWords } from "@/lib/search";
 import { useWatchList } from "@/composables/useWatchList";
 import { useShoppingList } from "@/composables/useShoppingList";
 import { targetMet, useListTarget } from "@/composables/useListTarget";
+import { saveFailed } from "@/lib/savedStore";
 import { optimise } from "@/lib/optimise";
 import { downloadWatchList } from "@/lib/feeds";
 
@@ -53,6 +54,17 @@ const bySku = computed(() => new Map(products.value.map((p) => [p.s, p])));
 const allBySku = computed(() => new Map<string, Item>([...products.value, ...bundles.value].map((p) => [p.s, p])));
 const known = computed(() => new Set(allBySku.value.keys()));
 const watchCount = computed(() => [...watchList.set.value].filter((s) => known.value.has(s)).length);
+// Starred items the watch-list filter can't show as things stand, so the page can say where they are.
+const watchHidden = computed(() => {
+  const here = new Set(list.value.map((p) => p.s));
+  const skus = [...watchList.set.value];
+  return {
+    out: state.instock ? skus.filter((s) => here.has(s) && !allBySku.value.get(s)!.st).length : 0,
+    other: skus.filter((s) => known.value.has(s) && !here.has(s)).length,
+    gone: skus.filter((s) => !known.value.has(s)),
+  };
+});
+const goneNames = computed(() => meta.value?.gone ?? {});
 const followWatchList = () => downloadWatchList([...watchList.set.value].map((s) => allBySku.value.get(s)).filter((p): p is Item => !!p));
 
 const list = computed<Item[]>(() => (state.view === "products" ? products.value : bundles.value));
@@ -346,6 +358,10 @@ function skipToResults() {
     </div>
 
     <main class="mx-auto w-full max-w-[90rem] flex-1 px-4 sm:px-6">
+      <div v-if="saveFailed" role="alert" class="mt-4 flex items-center gap-3 border-2 border-border bg-hivis px-4 py-2 text-sm text-hivis-ink">
+        <TriangleAlert class="size-5 shrink-0" />
+        <p><strong class="font-bold">Your last change wasn't saved.</strong> This browser is blocking storage or has run out of it (private windows often do), so your lists will be lost when this page closes.</p>
+      </div>
       <!-- loading failed: say why and offer a retry -->
       <div v-if="!error && !loading && listUnderTarget != null && !targetDismissed && state.view !== 'list'" role="status" class="mt-4 flex items-center gap-3 border-2 border-border bg-good px-4 py-2 text-sm text-background">
         <Target class="size-5 shrink-0" />
@@ -368,14 +384,14 @@ function skipToResults() {
           <p class="mt-1.5 max-w-2xl text-[0.9375rem] text-pretty text-page-muted">{{ intro.text }}</p>
         </section>
         <Skeleton v-if="loading" class="mb-10 h-64 w-full rounded-none" />
-        <ShoppingList id="results" tabindex="-1" class="outline-none" v-else :products="products" :bundles="bundles" :by-sku="bySku" :as-of="status?.updated ?? ''" />
+        <ShoppingList id="results" tabindex="-1" class="outline-none" v-else :products="products" :bundles="bundles" :by-sku="bySku" :gone="goneNames" :as-of="status?.updated ?? ''" />
       </template>
 
       <div v-else class="grid gap-x-7 pt-5" :class="!focusItem && 'lg:grid-cols-[15rem_minmax(0,1fr)]'">
         <aside v-if="!focusItem" class="max-lg:hidden">
           <div class="sticky top-4 pb-8">
             <Skeleton v-if="loading" class="h-96 w-full rounded-none" />
-            <FilterRail v-else :counts="flagCounts" :watch-count="watchCount" :building="!!status?.building" :min-days="status?.minDays ?? 14" :depts="deptCounts" :subs="subs" />
+            <FilterRail v-else :counts="flagCounts" :watch-count="watchList.set.value.size" :building="!!status?.building" :min-days="status?.minDays ?? 14" :depts="deptCounts" :subs="subs" />
           </div>
         </aside>
 
@@ -394,7 +410,7 @@ function skipToResults() {
           </section>
 
           <section v-if="!focusItem" aria-label="Search and filters" class="sticky top-0 z-30 -mx-4 bg-page px-4 py-2.5 sm:-mx-6 sm:px-6 lg:hidden">
-            <FilterBar :depts="deptCounts" :subs="subs" :pool="pool" :counts="flagCounts" :watch-count="watchCount" :building="!!status?.building" :min-days="status?.minDays ?? 14" />
+            <FilterBar :depts="deptCounts" :subs="subs" :pool="pool" :counts="flagCounts" :watch-count="watchList.set.value.size" :building="!!status?.building" :min-days="status?.minDays ?? 14" />
           </section>
 
           <div v-if="!focusItem" class="flex items-start justify-between gap-x-4 border-b-2 border-page-ink/80 pt-1 pb-2">
@@ -430,6 +446,22 @@ function skipToResults() {
           </div>
           <!-- the ranking caveat sits under the rule, at reading size, not tucked under the trigger -->
           <p v-if="sortNote && !focusItem" class="pt-2 text-[0.8125rem] font-medium text-pretty text-page-ink">{{ sortNote }}</p>
+
+          <!-- starred items this view leaves out, so they don't look lost -->
+          <div v-if="state.watchonly && !loading && !focusItem && (watchHidden.out || watchHidden.other || watchHidden.gone.length)" class="flex flex-col items-start gap-1 pt-2 text-sm text-page-ink">
+            <p v-if="watchHidden.out">
+              {{ watchHidden.out }} starred {{ watchHidden.out === 1 ? "item is" : "items are" }} out of stock.
+              <button type="button" class="font-semibold underline pointer-coarse:min-h-11" @click="state.instock = false">Show out of stock</button>
+            </p>
+            <p v-if="watchHidden.other">
+              {{ watchHidden.other }} starred in {{ state.view === "products" ? "Bundles" : "Products" }}.
+              <button type="button" class="font-semibold underline pointer-coarse:min-h-11" @click="state.view = state.view === 'products' ? 'bundles' : 'products'">Show {{ state.view === "products" ? "bundles" : "products" }}</button>
+            </p>
+            <p v-if="watchHidden.gone.length">
+              No longer sold: {{ watchHidden.gone.map((s) => goneNames[s] ?? s).join(", ") }}.
+              <button type="button" class="font-semibold underline pointer-coarse:min-h-11" @click="watchList.remove(watchHidden.gone)">Remove from watch list</button>
+            </p>
+          </div>
 
           <ul v-if="loading" class="grid grid-cols-[repeat(auto-fill,minmax(15.5rem,1fr))] gap-4 pt-4">
             <li v-for="i in 8" :key="i" class="label-stock flex flex-col gap-3 p-3">

@@ -681,6 +681,10 @@ def main():
     live = {p["s"] for p in products}
     part_names = {s: short(meta[s]["name"]) for b in bundles for s in b["k"] if s not in live and s in meta}
 
+    # Names of everything no longer listed, so a list saved in a browser can still name it.
+    listed = live | {b["s"] for b in bundles}
+    gone = {s: short(m["name"]) for s, m in meta.items() if s not in listed}
+
     payload = {
         "generated": now.isoformat(timespec="minutes"),
         "trackedSince": tracked_since.isoformat(),
@@ -688,6 +692,7 @@ def main():
         "products": products,
         "bundles": bundles,
         "partNames": part_names,
+        "gone": gone,
     }
     (OUT / "data.json").write_text(json.dumps(payload, separators=(",", ":"), ensure_ascii=False))
     (OUT / "history.json").write_text(json.dumps(history, separators=(",", ":"), ensure_ascii=False))

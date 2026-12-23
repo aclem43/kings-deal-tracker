@@ -70,6 +70,7 @@ export interface Payload {
   products: ProductRaw[];
   bundles: BundleRaw[];
   partNames?: Record<string, string>; // short names of bundle parts that aren't live products
+  gone?: Record<string, string>; // short names of listings the store has taken down, for saved lists that still hold them
 }
 
 // history.json: the whole history, fetched only by the views that need it.

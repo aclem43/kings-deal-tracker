@@ -1,18 +1,22 @@
 import { computed } from "vue";
-import { useLocalStorage } from "@vueuse/core";
+import { savedStore } from "@/lib/savedStore";
 
-// Starred SKUs, kept in this browser only. useLocalStorage also picks up changes
-// made in other tabs, so two open tabs don't overwrite each other's list.
-const list = useLocalStorage<string[]>("kings-watch", [], {
-  listenToStorageChanges: true,
-  onError: () => {}, // storage unavailable: the list still works until the page closes
-});
-const set = computed(() => new Set(Array.isArray(list.value) ? list.value : []));
+export function parseWatch(raw: string): string[] {
+  const v: unknown = JSON.parse(raw);
+  return Array.isArray(v) ? [...new Set(v.filter((s): s is string => typeof s === "string" && !!s))] : [];
+}
+
+// Starred SKUs, kept in this browser only.
+const store = savedStore<string[]>("kings-watch", { empty: () => [], parse: parseWatch });
+const set = computed(() => new Set(store.value.value));
 
 export function useWatchList() {
   const has = (sku: string) => set.value.has(sku);
+  const remove = (skus: string[]) => store.update((list) => list.filter((s) => !skus.includes(s)));
+  // What the button showed decides between adding and removing, even if another tab got there first.
   const toggle = (sku: string) => {
-    list.value = has(sku) ? list.value.filter((s) => s !== sku) : [...set.value, sku];
+    if (has(sku)) remove([sku]);
+    else store.update((list) => (list.includes(sku) ? list : [...list, sku]));
   };
-  return { set, has, toggle };
+  return { set, has, toggle, remove };
 }

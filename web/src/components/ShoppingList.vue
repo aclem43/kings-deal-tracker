@@ -13,12 +13,12 @@ import { MAX_QTY, useShoppingList } from "@/composables/useShoppingList";
 import { itemsParam, useFilters } from "@/composables/useFilters";
 import { targetMet, useListTarget } from "@/composables/useListTarget";
 
-const props = defineProps<{ products: Product[]; bundles: Bundle[]; bySku: Map<string, Product>; asOf: string }>();
+const props = defineProps<{ products: Product[]; bundles: Bundle[]; bySku: Map<string, Product>; gone: Record<string, string>; asOf: string }>();
 
 const list = useShoppingList();
 const { sharedList } = useFilters();
 const thumb = thumbUrl;
-const name = (sku: string) => shortName(props.bySku.get(sku)?.n ?? sku);
+const name = (sku: string) => shortName(props.bySku.get(sku)?.n ?? props.gone[sku] ?? sku);
 
 // Items on the list that still exist in today's data, in the order they were added.
 const rows = computed(() =>
@@ -26,6 +26,11 @@ const rows = computed(() =>
     .map(([sku, qty]) => ({ p: props.bySku.get(sku), sku, qty }))
     .filter((r): r is { p: Product; sku: string; qty: number } => !!r.p),
 );
+
+// The rest: saved items the store no longer lists. They can't be priced, but they are shown
+// until they're removed, so nothing disappears from the list by itself.
+const goneRows = computed(() => Object.entries(list.items.value).filter(([sku]) => !props.bySku.has(sku)).map(([sku, qty]) => ({ sku, qty })));
+const hasAny = computed(() => rows.value.length + goneRows.value.length > 0);
 
 const needs = computed(() => new Map(rows.value.map((r) => [r.sku, r.qty])));
 const plan = computed(() => (rows.value.length ? optimise(needs.value, props.bySku, props.bundles) : null));
@@ -134,7 +139,7 @@ const incomingNames = computed(() => {
   const named = e.slice(0, 3).map(([s, n]) => name(s) + (n > 1 ? ` ×${n}` : ""));
   return e.length > 3 ? `${named.join(", ")} and ${e.length - 3} more` : named.join(", ");
 });
-const sameAsMine = computed(() => !!incoming.value && itemsParam(incoming.value) === itemsParam(list.items.value));
+const sameAsMine = computed(() => !!incoming.value && itemsParam(incoming.value) === itemsParam(Object.fromEntries(needs.value)));
 function useShared(how: "replace" | "merge") {
   if (!incoming.value) return;
   if (how === "replace") list.replace(incoming.value);
@@ -142,7 +147,7 @@ function useShared(how: "replace" | "merge") {
   sharedList.value = null;
 }
 // With nothing on this browser's list yet, a shared list just becomes the list.
-if (incoming.value && !rows.value.length) useShared("replace");
+if (incoming.value && !hasAny.value) useShared("replace");
 
 /* ---------- sharing and clearing ---------- */
 
@@ -248,7 +253,7 @@ const qtyBtn = "flex size-9 items-center justify-center hover:bg-muted disabled:
       <section class="label-stock lg:col-start-1 lg:row-start-1" aria-labelledby="list-h">
         <div class="flex items-center justify-between gap-2 border-b-2 border-border px-4 py-2.5">
           <h2 id="list-h" class="font-heading text-xl font-bold uppercase">Your list</h2>
-          <Button v-if="rows.length" variant="ghost" size="lg" class="rounded-none" @click="copyLink">
+          <Button v-if="hasAny" variant="ghost" size="lg" class="rounded-none" @click="copyLink">
             <Check v-if="copied" /><Link2 v-else />
             {{ copied ? "Link copied" : "Copy link" }}
           </Button>
@@ -295,7 +300,17 @@ const qtyBtn = "flex size-9 items-center justify-center hover:bg-muted disabled:
             </div>
           </li>
         </ul>
-        <div v-if="removed && rows.length" role="status" class="flex flex-wrap items-center justify-between gap-2 border-t-2 border-border bg-hivis px-4 py-2 text-sm text-hivis-ink">
+        <div v-if="goneRows.length" class="border-rule px-4 py-3" :class="rows.length ? 'border-t-2' : ''">
+          <h3 class="text-sm font-semibold">No longer sold</h3>
+          <p class="text-xs text-muted-foreground">The store has taken {{ goneRows.length === 1 ? "this" : "these" }} down, so {{ goneRows.length === 1 ? "it isn't" : "they aren't" }} in the plan or its total.</p>
+          <ul class="mt-1">
+            <li v-for="r in goneRows" :key="r.sku" class="flex items-center justify-between gap-3">
+              <span class="min-w-0 text-sm text-muted-foreground">{{ name(r.sku) }}<template v-if="r.qty > 1"> ×{{ r.qty }}</template></span>
+              <button type="button" :class="qtyBtn" class="shrink-0" :aria-label="`Remove ${name(r.sku)}`" title="Remove" @click="removeRow(r.sku)"><Trash2 /></button>
+            </li>
+          </ul>
+        </div>
+        <div v-if="removed && hasAny" role="status" class="flex flex-wrap items-center justify-between gap-2 border-t-2 border-border bg-hivis px-4 py-2 text-sm text-hivis-ink">
           <span>Removed <strong class="font-semibold">{{ name(removed.sku) }}</strong>.</span>
           <Button variant="ghost" class="rounded-none hover:bg-hivis-ink/10 pointer-coarse:h-11" @click="undoRemove"><Undo2 /> Undo</Button>
         </div>
@@ -303,17 +318,17 @@ const qtyBtn = "flex size-9 items-center justify-center hover:bg-muted disabled:
           <span>Removed {{ name(removed.sku) }}.</span>
           <Button variant="outline" size="lg" class="rounded-none border-2 border-border" @click="undoRemove"><Undo2 /> Undo</Button>
         </div>
-        <div v-else-if="cleared && !rows.length" role="status" class="flex flex-wrap items-center justify-center gap-3 px-6 py-10 text-sm">
+        <div v-else-if="cleared && !hasAny" role="status" class="flex flex-wrap items-center justify-center gap-3 px-6 py-10 text-sm">
           <span>List cleared.</span>
           <Button variant="outline" size="lg" class="rounded-none border-2 border-border" @click="undoClear"><Undo2 /> Undo</Button>
         </div>
-        <div v-else-if="!rows.length" class="flex flex-col items-center gap-2 px-6 py-12 text-center text-sm text-muted-foreground">
+        <div v-else-if="!hasAny" class="flex flex-col items-center gap-2 px-6 py-12 text-center text-sm text-muted-foreground">
           <ShoppingCart class="size-8" />
           <p class="max-w-xs text-pretty">Add products above, or with the cart button on any product. The plan works out the cheapest mix of bundles and single items, and bundle extras count as free.</p>
         </div>
 
         <!-- clearing is kept apart from everything else, and can be undone -->
-        <div v-if="rows.length" class="flex justify-end border-t-2 border-border px-4 py-3">
+        <div v-if="hasAny" class="flex justify-end border-t-2 border-border px-4 py-3">
           <Button variant="outline" size="lg" class="rounded-none border-2 border-border" @click="clearList">
             <Trash2 /> Clear list
           </Button>

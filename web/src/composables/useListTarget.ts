@@ -1,25 +1,17 @@
-import { computed } from "vue";
-import { useLocalStorage } from "@vueuse/core";
+import { savedStore } from "@/lib/savedStore";
 
 // A price the shopping list should come in under. A static site can't send alerts, so
 // this is checked whenever the site is opened in this browser, on any view.
-// With a null default, useLocalStorage can't tell the type and would read the value back as
-// a string, so it gets an explicit number serializer.
-const store = useLocalStorage<number | null>("kings-list-target", null, {
-  listenToStorageChanges: true,
-  onError: () => {},
-  serializer: {
-    read: (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : null; },
-    write: (v) => String(v),
-  },
+const store = savedStore<number | null>("kings-list-target", {
+  empty: () => null,
+  parse: (raw) => { const n = parseFloat(raw); return Number.isFinite(n) && n > 0 ? n : null; },
+  write: (v) => (v == null ? null : String(v)),
 });
 
 export function useListTarget() {
-  const target = computed(() => {
-    const v = store.value;
-    return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null;
-  });
-  const set = (v: number | null) => { store.value = v != null && Number.isFinite(v) && v > 0 ? Math.round(v * 100) / 100 : null; };
+  const target = store.value;
+  const set = (v: number | null) =>
+    store.update(() => (v != null && Number.isFinite(v) && v > 0 ? Math.round(v * 100) / 100 : null));
   return { target, set };
 }
 
